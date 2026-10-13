@@ -1,6 +1,8 @@
 # Ruff lint configuration for the LNG PORV Sizing Portal
 target-version = "py310"
 line-length = 160
+exclude = ["vendor", ".agents", ".opencode", "build", "dist"]
+
 
 [lint]
 select = ["E", "F", "W", "I"]
