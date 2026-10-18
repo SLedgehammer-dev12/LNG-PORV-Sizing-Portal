@@ -18,7 +18,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from lng_thermo import calculate_costald_density
-from psv_database import search_matching_valves
+from psv_database import get_db_fingerprint, search_matching_valves
 from psv_sizing import (
     SCOPE_STATEMENT,
     STANDARD_EDITIONS,
@@ -675,6 +675,85 @@ if _validation_errors:
         st.error(f"❌ **Girdi Doğrulama Hatası:** {_err}")
     st.stop()
 
+def validate_config_dict(loaded: dict) -> tuple[dict, list[str]]:
+    """
+    Validates uploaded JSON configuration against type, finiteness, unit, and mode allowlists.
+    Returns (cleaned_state_updates, warnings). Raises ValueError on hard validation failure.
+    """
+    if not isinstance(loaded, dict):
+        raise ValueError("Konfigürasyon kök elemanı bir JSON nesnesi olmalıdır.")
+    _cfg_ver = loaded.get('config_version')
+    if _cfg_ver is not None and not isinstance(_cfg_ver, int):
+        raise ValueError("config_version tamsayı olmalıdır.")
+    warnings = []
+    if isinstance(_cfg_ver, int) and _cfg_ver > 2:
+        warnings.append(f"⚠️ Konfigürasyon sürümü ({_cfg_ver}) bu uygulamadan yeni; bilinmeyen alanlar yok sayılacak.")
+
+    _UNIT_ALLOWLIST = {
+        'in_V_n_unit': list(VOLUME_UNITS.keys()),
+        'in_Q_fill_unit': list(VOLUMETRIC_FLOW_UNITS.keys()),
+        'in_P_atm_min_unit': list(PRESSURE_UNITS_ABS.keys()),
+        'in_P_atm_max_unit': list(PRESSURE_UNITS_ABS.keys()),
+        'in_P_set_unit': list(PRESSURE_UNITS_GAUGE.keys()),
+        'in_P_ship_unit': list(PRESSURE_UNITS_GAUGE.keys()),
+        'in_T_fire_unit': ['°C', 'K', '°F', '°R'],
+        'in_T_tank_unit': ['°C', 'K', '°F', '°R'],
+        'in_T_relief_unit': ['°C', 'K', '°F', '°R'],
+        'in_T_cargo_unit': ['°C', 'K', '°F', '°R'],
+        'in_rho_unit': list(DENSITY_UNITS.keys()),
+        'in_w_flash_unit': list(MASS_FLOW_UNITS.keys()),
+        'in_w_bog_unit': list(MASS_FLOW_UNITS.keys()),
+    }
+    _MODE_ALLOWLIST = {
+        'in_flash_basis': ["Molar (mol/mol) - fiziksel V/F", "Kütlesel (kg/kg) - doğrudan kütle oranı"],
+        'in_tcargo_mode': ["Otomatik (Azot İçeriği & Doygunluk Esaslı)", "Manuel Sıcaklık Girişi"],
+        'in_flash_mode': ["İzentalpik Flaş (PH-Flash, EOS)", "Sabit Flaş Oranı (%)", "Manuel Debi Girişi", "EOS VLE Flaş Oranı (%V/F)"],
+        'in_bog_mode': ["Otomatik (BOR %/gün Tank Hacminden)", "Manuel Isı Girişi BOG Girişi"],
+        'in_eos_choice': ["Peng-Robinson (PR 1976)", "Soave-Redlich-Kwong (SRK)", "HEOS (GERG-2008 / CoolProp)", "İdeal Gaz Modeli"],
+        'in_valve_type_filter': ["Tümü (Pilot + Konvansiyonel + Körüklü)", "Yalnızca Pilot Kumandalı", "Yalnızca Konvansiyonel", "Yalnızca Dengelenmiş Körüklü"],
+        'in_report_language': ["Türkçe (TR)", "English (EN)"]
+    }
+
+    updates = {}
+    for _k, _default in INPUT_DEFAULTS.items():
+        if _k in loaded:
+            _val = loaded[_k]
+            if _default is not None and not isinstance(_val, type(_default)):
+                if not (isinstance(_default, float) and isinstance(_val, (int, float)) and not isinstance(_val, bool)):
+                    raise ValueError(f"'{_k}' alanı tipi uyumsuz ({type(_val).__name__}).")
+            if isinstance(_val, float) and not math.isfinite(_val):
+                raise ValueError(f"'{_k}' alanı sonlu (finite) bir sayı değil.")
+            if _k in _UNIT_ALLOWLIST and _val not in _UNIT_ALLOWLIST[_k]:
+                raise ValueError(f"'{_k}' için geçersiz birim: '{_val}'. İzin verilenler: {_UNIT_ALLOWLIST[_k]}")
+            if _k in _MODE_ALLOWLIST and _val not in _MODE_ALLOWLIST[_k]:
+                raise ValueError(f"'{_k}' için geçersiz mod: '{_val}'.")
+            updates[_k] = _val
+
+    if updates.get('in_flash_mode') == "EOS VLE Flaş Oranı (%V/F)":
+        updates['in_flash_mode'] = "İzentalpik Flaş (PH-Flash, EOS)"
+
+    if loaded.get('active_components'):
+        _valid_comps = [c for c in loaded['active_components'] if c in EOS_COMPONENT_DATA]
+        if not _valid_comps:
+            raise ValueError("Geçerli hiçbir tank bileşeni bulunamadı.")
+        updates['active_components'] = _valid_comps
+
+    for k, v in loaded.get('composition', {}).items():
+        if k in EOS_COMPONENT_DATA and isinstance(v, (int, float)) and math.isfinite(v) and v >= 0.0:
+            updates[f"comp_{k}"] = float(v)
+
+    if loaded.get('cargo_active_components'):
+        _valid_cargo = [c for c in loaded['cargo_active_components'] if c in EOS_COMPONENT_DATA]
+        if _valid_cargo:
+            updates['cargo_comps'] = _valid_cargo
+
+    for k, v in loaded.get('cargo_composition', {}).items():
+        if k in EOS_COMPONENT_DATA and isinstance(v, (int, float)) and math.isfinite(v) and v >= 0.0:
+            updates[f"cargo_{k}"] = float(v)
+
+    return updates, warnings
+
+
 # Save/Load Configuration (all input widgets + compositions)
 with st.sidebar.expander("💾 Konfigürasyon Kaydet/Yükle"):
     col_save, col_load = st.columns(2)
@@ -696,37 +775,16 @@ with st.sidebar.expander("💾 Konfigürasyon Kaydet/Yükle"):
         if loaded_file:
             try:
                 loaded = json.loads(loaded_file.read().decode())
-                if not isinstance(loaded, dict):
-                    raise ValueError("Konfigürasyon kök elemanı bir JSON nesnesi olmalıdır.")
-                _cfg_ver = loaded.get('config_version')
-                if _cfg_ver is not None and not isinstance(_cfg_ver, int):
-                    raise ValueError("config_version tamsayı olmalıdır.")
-                if isinstance(_cfg_ver, int) and _cfg_ver > 2:
-                    st.warning(f"⚠️ Konfigürasyon sürümü ({_cfg_ver}) bu uygulamadan yeni; bilinmeyen alanlar yok sayılacak.")
-                for _k, _default in INPUT_DEFAULTS.items():
-                    if _k in loaded:
-                        _val = loaded[_k]
-                        if _default is not None and not isinstance(_val, type(_default)):
-                            if not (isinstance(_default, float) and isinstance(_val, (int, float)) and not isinstance(_val, bool)):
-                                raise ValueError(f"'{_k}' alanı tipi uyumsuz ({type(_val).__name__}).")
-                        if isinstance(_val, float) and not math.isfinite(_val):
-                            raise ValueError(f"'{_k}' alanı sonlu (finite) bir sayı değil.")
-                        st.session_state[_k] = _val
-                # Backward compatibility: old "EOS VLE Flaş Oranı" mode maps to isenthalpic PH flash
-                if st.session_state.get('in_flash_mode') == "EOS VLE Flaş Oranı (%V/F)":
-                    st.session_state['in_flash_mode'] = "İzentalpik Flaş (PH-Flash, EOS)"
-                if loaded.get('active_components'):
-                    st.session_state['active_components'] = list(loaded['active_components'])
-                for k, v in loaded.get('composition', {}).items():
-                    st.session_state[f"comp_{k}"] = v
-                if loaded.get('cargo_active_components'):
-                    st.session_state['cargo_comps'] = list(loaded['cargo_active_components'])
-                for k, v in loaded.get('cargo_composition', {}).items():
-                    st.session_state[f"cargo_{k}"] = v
+                updates, warnings = validate_config_dict(loaded)
+                for w in warnings:
+                    st.warning(w)
+                for k, v in updates.items():
+                    st.session_state[k] = v
                 st.success("✅ Yüklendi.")
                 st.rerun()
             except Exception as ex:
                 st.error(f"Hata: {ex}")
+
 
 # --- CORE THERMODYNAMIC & RELIEF CALCULATIONS ---
 
@@ -812,7 +870,8 @@ def _compute_all_results(
     wetted_area_m2_val, insulation_factor_F_val, latent_heat_kJ_kg_val,
     fire_overpressure_pct=21.0, fire_q_constant_val=70.9, fire_K_d_val=0.85,
     is_isenthalpic_mode_val=False, p_ship_mbar_g_val=5000.0,
-    cargo_comp_frozen=None, flash_basis_val='molar', valve_type_filter_val='all'
+    cargo_comp_frozen=None, flash_basis_val='molar', valve_type_filter_val='all',
+    db_fingerprint_val=''
 ):
     """Cached computation pipeline for all thermodynamic and sizing results.
 
@@ -1034,7 +1093,8 @@ try:
         p_ship_mbar_g_val=P_ship_mbar_g,
         cargo_comp_frozen=tuple(sorted(cargo_comp_dict.items())) if cargo_comp_dict else None,
         flash_basis_val=flash_basis,
-        valve_type_filter_val=valve_type_code
+        valve_type_filter_val=valve_type_code,
+        db_fingerprint_val=get_db_fingerprint()
     )
 
     # Unpack results

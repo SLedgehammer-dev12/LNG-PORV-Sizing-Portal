@@ -39,6 +39,16 @@ def get_db_path():
 DB_PATH = get_db_path()
 
 
+def get_db_fingerprint() -> str:
+    """Returns file mtime and size fingerprint for cache-busting."""
+    try:
+        p = get_db_path()
+        st_res = os.stat(p)
+        return f"{st_res.st_mtime_ns}:{st_res.st_size}"
+    except Exception:
+        return "default"
+
+
 def validate_psv_database(raw_data) -> tuple:
     """
     Validates the raw PSV database against the expected schema.

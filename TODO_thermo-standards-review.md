@@ -134,7 +134,7 @@
 
 ## G. Test/Doğrulama Altyapısı
 
-- [ ] **TS-ITEM-G1 [🟠 Orta]**: API 520 Part I Annex/örnek problemlerinden **bağımsız golden** (ör. F2=0,86 örneği, kritik örnek) ve API 521 örnek yangın hesabı ekle; mevcut testler çoğunlukla iç tutarlılık.
+- [x] **TS-ITEM-G1 [🟠 Orta]**: API 520 Part I (kritik oran r_c, F2 alt-kritik faktörü, kritik orifis alanı Eq. 13) ve API 521 yangın ısı yükü Eq. (7) için bağımsız analitik golden testleri `test_app.py`'ye eklendi (`test_golden_api520_part1_critical_and_f2`, `test_golden_api521_fire_load`).
 - [ ] **TS-ITEM-G2 [🟠 Orta]**: Termo golden testlerde CoolProp'u `importorskip` yerine zorunlu kıl (CI'da kurulu); CI'da `CoolProp` sürümünü kilitle.
 - [ ] **TS-ITEM-G3 [🟡 Düşük]**: Z, k, M ve faz kompozisyonu için NIST/REFPROP referans değerleri; VLE için Gibbs/fugacity dengesi kontrolü.
 - [ ] **TS-ITEM-G4 [🟡 Düşük]**: `test_costald` geçerlilik süzgecini (`rho < 350`) faz kontrolüyle değiştir (`PhaseSI`/`Q`).

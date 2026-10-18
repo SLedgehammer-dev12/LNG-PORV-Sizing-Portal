@@ -907,6 +907,97 @@ def test_heos_vapor_boundary_guard():
     assert props['k_mix'] > 1.2
 
 
+def test_psv_database_fingerprint():
+    """Verify that get_db_fingerprint returns a valid mtime:size string."""
+    from psv_database import get_db_fingerprint
+    fp = get_db_fingerprint()
+    assert ":" in fp
+    parts = fp.split(":")
+    assert len(parts) == 2
+    assert int(parts[0]) > 0
+    assert int(parts[1]) > 0
+
+
+def test_golden_api520_part1_critical_and_f2():
+    """Independent golden tests for API 520 Part I: critical ratio, F2 factor, and sizing."""
+    from psv_sizing import (
+        calculate_api520_subcritical_orifice_area,
+        calculate_critical_pressure_ratio,
+        calculate_f2_subcritical,
+    )
+    # 1. Critical pressure ratio r_c = (2/(k+1))^(k/(k-1))
+    # For k=1.4 (air): r_c = (2/2.4)^3.5 = 0.52828
+    assert calculate_critical_pressure_ratio(1.4) == pytest.approx(0.52828, rel=1e-4)
+    # For k=1.3 (methane/natural gas): r_c = (2/2.3)^(1.3/0.3) = 0.54573
+    assert calculate_critical_pressure_ratio(1.3) == pytest.approx(0.54573, rel=1e-4)
+
+    # 2. Subcritical F2 factor for k=1.30, r=P2/P1=0.80 per API 520 Eq. (18)
+    # Analytical: F2 = sqrt( (1.3/0.3) * 0.8^(2/1.3) * (1 - 0.8^(0.3/1.3))/(1 - 0.8) ) = 0.87834
+    assert calculate_f2_subcritical(1.30, 0.80) == pytest.approx(0.87834, rel=1e-4)
+
+    # 3. Critical gas sizing: P1=300 kPa, P2=100 kPa (r = 0.333 < r_c=0.54573 -> critical)
+    res = calculate_api520_subcritical_orifice_area(
+        w_valve_kg_h=25000.0, P1_kPa_a=300.0, P2_kPa_a=100.0,
+        temperature_k=120.0, M_g_mol=16.043, Z=0.95, k=1.30, K_d=0.85, K_b=1.0, K_c=1.0
+    )
+    assert res['is_subcritical'] is False
+    # API 520 Eq. (13) analytical area:
+    # C = 0.03948 * sqrt(1.3 * (2/2.3)^(2.3/0.3)) = 0.0263435
+    # A = (25000 / (0.0263435 * 0.85 * 300 * 1 * 1)) * sqrt(120 * 0.95 / 16.043) = 9920.55 mm2
+    assert res['A_o_mm2'] == pytest.approx(9920.55, rel=1e-3)
+
+
+def test_golden_api521_fire_load():
+    """Independent golden test for API 521 wetted-area fire relief load Eq. (7)."""
+    from psv_sizing import calculate_fire_scenario_load
+    # Inputs: A_wetted = 1000 m2, F = 0.15, C = 70.9 kW/m^1.64, Latent heat = 510 kJ/kg
+    # Q = 70.9 * 0.15 * (1000^0.82) = 10.635 * 288.403 = 3067.17 kW
+    # W_fire = 3067.17 * 3600 / 510 = 21650.6 kg/h
+    res = calculate_fire_scenario_load(
+        wetted_area_m2=1000.0, insulation_factor_F=0.15,
+        latent_heat_kJ_kg=510.0, fire_coefficient_c_si=70.9
+    )
+    assert res['q_fire_kW'] == pytest.approx(3067.17, rel=1e-3)
+    assert res['w_fire_kg_h'] == pytest.approx(21650.6, rel=1e-3)
+
+
+def test_validate_config_dict():
+    """Verify config upload allowlist validation against bad units, modes, and types."""
+    from app import validate_config_dict
+
+    # Valid config
+    valid_cfg = {
+        'config_version': 2,
+        'in_P_set': 250.0,
+        'in_P_set_unit': 'mbar_g',
+        'in_eos_choice': 'Peng-Robinson (PR 1976)',
+        'active_components': ['CH4', 'N2'],
+        'composition': {'CH4': 95.0, 'N2': 5.0}
+    }
+    updates, warnings = validate_config_dict(valid_cfg)
+    assert updates['in_P_set'] == 250.0
+    assert updates['in_P_set_unit'] == 'mbar_g'
+    assert len(warnings) == 0
+
+    # Invalid unit should raise ValueError
+    with pytest.raises(ValueError, match="geçersiz birim"):
+        validate_config_dict({'in_P_set_unit': 'bad_unit_foo'})
+
+    # Invalid mode should raise ValueError
+    with pytest.raises(ValueError, match="geçersiz mod"):
+        validate_config_dict({'in_eos_choice': 'Unknown_EOS_Model'})
+
+    # Non-finite float should raise ValueError
+    with pytest.raises(ValueError, match="sonlu"):
+        validate_config_dict({'in_P_set': float('inf')})
+
+    # Non-dict root
+    with pytest.raises(ValueError, match="JSON nesnesi"):
+        validate_config_dict(["not", "a", "dict"])
+
+
 if __name__ == '__main__':
     pytest.main(['-v', 'test_app.py'])
+
+
 
