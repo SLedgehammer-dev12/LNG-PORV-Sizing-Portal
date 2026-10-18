@@ -40,11 +40,6 @@ AIR_Z = 1.0
 AIR_K = 1.4
 AIR_STD_RHO_KG_M3 = (AIR_STD_P_KPA * AIR_M_G_MOL) / (AIR_Z * R_GAS * AIR_STD_T_K)
 
-# Critical pressure ratio helper values
-_R_C_AIR = (2.0 / (AIR_K + 1.0)) ** (AIR_K / (AIR_K - 1.0))
-_C_CRIT_AIR = 0.03948 * math.sqrt(AIR_K * (2.0 / (AIR_K + 1.0)) ** ((AIR_K + 1.0) / (AIR_K - 1.0)))
-_SQRT_TZ_M_AIR = math.sqrt(AIR_STD_T_K * AIR_Z / AIR_M_G_MOL)
-
 
 def calculate_relieving_loads(
     q_fill_m3_h: float = 10000.0,
@@ -79,6 +74,12 @@ def calculate_relieving_loads(
         raise ValueError("Besleme sıvı yoğunluğu pozitif olmalıdır.")
     if rho_v_kg_m3 <= 0.0:
         raise ValueError("Buhar yoğunluğu pozitif olmalıdır.")
+    if w_bog_kg_h < 0.0:
+        raise ValueError("W_bog negatif olamaz.")
+    if flash_pct < 0.0:
+        raise ValueError("flash_pct negatif olamaz.")
+    if flash_manual_mode and w_flash_manual_kg_h < 0.0:
+        raise ValueError("w_flash_manual negatif olamaz.")
 
     # 1. Displacement relief rate (W_disp)
     w_disp_kg_h = q_fill_m3_h * rho_v_kg_m3
@@ -174,8 +175,8 @@ def calculate_api520_subcritical_orifice_area(
     C_crit = 0.03948 * math.sqrt(k * (2.0 / (k + 1.0)) ** ((k + 1.0) / (k - 1.0)))
     if is_subcritical:
         F2 = calculate_f2_subcritical(k, pressure_ratio)
-        # API 520 Part I SI subcritical equation
-        A_o_mm2 = (17.9 * w_valve_kg_h / (F2 * K_d * K_b * K_c * math.sqrt(P1_kPa_a * delta_p_kPa))) * math.sqrt((temperature_k * Z) / M_g_mol)
+        # API 520 Part I SI subcritical equation (Eq. 19; Kb does not apply to subcritical flow)
+        A_o_mm2 = (17.9 * w_valve_kg_h / (F2 * K_d * K_c * math.sqrt(P1_kPa_a * delta_p_kPa))) * math.sqrt((temperature_k * Z) / M_g_mol)
     else:
         F2 = 1.0
         A_o_mm2 = (w_valve_kg_h / (C_crit * K_d * K_b * K_c * P1_kPa_a)) * math.sqrt((temperature_k * Z) / M_g_mol)

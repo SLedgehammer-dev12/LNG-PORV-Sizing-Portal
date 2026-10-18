@@ -268,7 +268,7 @@ def generate_html_report(
     rec = _select_recommendation(matrix_results)
 
     _api_is_sub = bool(api_details.get('is_subcritical', True))
-    _ao_formula_txt = ("A = (17.9 × W) / (F2 × Kd × Kb × Kc × √(P1 × ΔP)) × √(T × Z / M)"
+    _ao_formula_txt = ("A = (17.9 × W) / (F2 × Kd × Kc × √(P1 × ΔP)) × √(T × Z / M)"
                        if _api_is_sub else
                        "A = W / (C_crit × Kd × Kb × Kc × P1) × √(T × Z / M)")
     _api_flow_txt = (f"F2 = {api_details.get('F2', 0):.4f}" if _api_is_sub
@@ -387,7 +387,7 @@ def generate_html_report(
             <tr>
                 <td><strong>{T['ao']}</strong> — {_regime_txt}</td>
                 <td><code>{_ao_formula_txt}</code></td>
-                <td>W = {sizing_results.get('w_valve_kg_h', 0):,.1f} kg/h | P1 = {api_details.get('P1_kPa_a', 0):.2f} kPa_a | P2 = {api_details.get('P2_kPa_a', 0):.2f} kPa_a | ΔP = {api_details.get('delta_p_kPa', 0):.2f} kPa | r = {api_details.get('pressure_ratio', 0):.4f} | {_api_flow_txt} | Kd = {inputs.get('K_d', 0.85):.2f} (referans) | Kb = Kc = 1.0 (varsayım)</td>
+                <td>W = {sizing_results.get('w_valve_kg_h', 0):,.1f} kg/h | P1 = {api_details.get('P1_kPa_a', 0):.2f} kPa_a | P2 = {api_details.get('P2_kPa_a', 0):.2f} kPa_a | ΔP = {api_details.get('delta_p_kPa', 0):.2f} kPa | r = {api_details.get('pressure_ratio', 0):.4f} | {_api_flow_txt} | Kd = {inputs.get('K_d', 0.85):.2f} (referans) | Kc = 1.0{'' if _api_is_sub else ' | Kb = 1.0 (varsayım)'}</td>
             </tr>
             <tr>
                 <td><strong>{T['fire_sec']}</strong></td>

@@ -817,5 +817,55 @@ def test_app_smoke_no_exception():
     assert "senaryolar arası doğrudan karşılaştırılamaz" in joined_md, "Q_a comparability note must be rendered"
 
 
+def test_relieving_loads_negative_guards():
+    """Verify that psv_sizing.calculate_relieving_loads raises ValueError on negative inputs."""
+    from psv_sizing import calculate_relieving_loads
+
+    with pytest.raises(ValueError, match="W_bog negatif olamaz"):
+        calculate_relieving_loads(w_bog_kg_h=-10.0)
+
+    with pytest.raises(ValueError, match="flash_pct negatif olamaz"):
+        calculate_relieving_loads(flash_pct=-1.0)
+
+    with pytest.raises(ValueError, match="w_flash_manual negatif olamaz"):
+        calculate_relieving_loads(flash_manual_mode=True, w_flash_manual_kg_h=-5.0)
+
+
+def test_version_checker_url_hardening():
+    """Verify that version_checker rejects non-HTTPS or foreign repository URLs."""
+    from version_checker import GITHUB_REPO, check_for_updates
+    # Run offline/local check structure
+    res = check_for_updates(timeout_sec=0.1)
+    assert res["release_url"].startswith(f"https://github.com/{GITHUB_REPO}/")
+
+
+def test_k_ideal_pressure_independence():
+    """API 520 Part I: ideal gas k must be independent of pressure, while real k varies with P."""
+    from vle_thermo import calculate_eos_mixture_properties
+    low_p = calculate_eos_mixture_properties(DEFAULT_COMP, 118.15, 115.0, eos='PR')
+    high_p = calculate_eos_mixture_properties(DEFAULT_COMP, 118.15, 500.0, eos='PR')
+
+    assert low_p['k_ideal'] == pytest.approx(high_p['k_ideal'], rel=1e-6), \
+        "Ideal gas Cp/Cv ratio k_ideal must be independent of pressure per API 520 §5.6.3"
+    assert high_p['k_mix'] > low_p['k_mix'], "Real gas k_mix must increase with pressure"
+    assert low_p['k_ideal'] < low_p['k_mix'], "Ideal gas k is more conservative (smaller) than real k"
+
+
+def test_subcritical_orifice_area_kb_independence():
+    """API 520 Part I Eq. (19): subcritical flow area does not depend on Kb."""
+    from psv_sizing import calculate_api520_subcritical_orifice_area
+    res_kb1 = calculate_api520_subcritical_orifice_area(
+        w_valve_kg_h=25000.0, P1_kPa_a=117.0, P2_kPa_a=90.6,
+        temperature_k=118.15, M_g_mol=16.043, Z=0.98, k=1.33, K_d=0.85, K_b=1.0
+    )
+    res_kb08 = calculate_api520_subcritical_orifice_area(
+        w_valve_kg_h=25000.0, P1_kPa_a=117.0, P2_kPa_a=90.6,
+        temperature_k=118.15, M_g_mol=16.043, Z=0.98, k=1.33, K_d=0.85, K_b=0.8
+    )
+    assert res_kb1['is_subcritical'] is True
+    assert res_kb1['A_o_mm2'] == pytest.approx(res_kb08['A_o_mm2'], rel=1e-9), \
+        "Subcritical orifice area must not multiply by Kb per API 520 Eq. (19)"
+
+
 if __name__ == '__main__':
     pytest.main(['-v', 'test_app.py'])

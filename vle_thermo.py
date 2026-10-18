@@ -1,5 +1,5 @@
 """
-VLE & Multi-EOS Thermodynamic Engine (Peng-Robinson, SRK, Ideal Gas)
+VLE & Multi-EOS Thermodynamic Engine (Peng-Robinson, SRK, HEOS / GERG-2008, Ideal Gas)
 Calculates Real Gas Z-factor, Fugacity Coefficients, Rachford-Rice Two-Phase VLE Flash BOG,
 Binary Interaction Parameters (k_ij), and Dynamic Heat Capacity Ratio k_mix(T, P) = Cp(T,P) / Cv(T,P).
 """
@@ -258,6 +258,7 @@ def calculate_eos_mixture_properties(
     M_mix = sum(x[c] * EOS_COMPONENT_DATA[c]['M'] for c in x)
     Cp_ideal = sum(x[c] * calculate_cp_ideal_component(c, T) for c in x)
     Cv_ideal = Cp_ideal - R_GAS
+    k_ideal = max(1.05, min(1.67, Cp_ideal / max(1e-6, Cv_ideal)))
 
     heos_fallback = False
     if eos.upper() in ('HEOS', 'GERG2008'):
@@ -274,6 +275,7 @@ def calculate_eos_mixture_properties(
                 M_coolprop = CP.PropsSI('molar_mass', 'T', T, 'P', P_Pa, fluid_str) * 1000.0
                 return {
                     'Z_gas': float(Z_gas), 'Z_liquid': float(Z_gas), 'k_mix': float(k_mix),
+                    'k_ideal': float(k_ideal),
                     'Cp_ideal': float(Cp_ideal), 'Cp_real': float(cp_molar / M_coolprop * 1000.0), 'Cv_real': float(cv_molar / M_coolprop * 1000.0),
                     'M_mix': float(M_mix), 'rho_v_kg_m3': float(rho_v), 'A': 0.0, 'B': 0.0, 'eos_name': 'HEOS (GERG-2008)',
                     'fallback_used': False
@@ -291,6 +293,7 @@ def calculate_eos_mixture_properties(
         rho_v = (P_Pa * (M_mix / 1000.0)) / (R_GAS * T)
         return {
             'Z_gas': 1.0, 'Z_liquid': 1.0, 'k_mix': float(k_mix),
+            'k_ideal': float(k_ideal),
             'Cp_ideal': float(Cp_ideal), 'Cp_real': float(Cp_real), 'Cv_real': float(Cv_real),
             'M_mix': float(M_mix), 'rho_v_kg_m3': float(rho_v), 'A': 0.0, 'B': 0.0,
             'eos_name': 'IDEAL', 'fallback_used': False
@@ -390,6 +393,7 @@ def calculate_eos_mixture_properties(
         'Z_gas': float(Z_gas),
         'Z_liquid': float(Z_liquid),
         'k_mix': float(k_mix),
+        'k_ideal': float(k_ideal),
         'Cp_ideal': float(Cp_ideal),
         'Cp_real': float(Cp_real),
         'Cv_real': float(Cv_real),
@@ -537,6 +541,7 @@ def calculate_two_phase_vle_flash(
         'K_values': K,
         'Z_gas': vap_props['Z_gas'],
         'k_mix': vap_props['k_mix'],
+        'k_ideal': float(vap_props.get('k_ideal', vap_props['k_mix'])),
         'rho_v_kg_m3': vap_props['rho_v_kg_m3'],
         'M_vapor_g_mol': vap_props['M_mix'],
         'eos_used': eos.upper(),

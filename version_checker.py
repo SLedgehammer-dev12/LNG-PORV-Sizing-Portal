@@ -93,8 +93,9 @@ def check_for_updates(timeout_sec: float = 2.0) -> dict:
                 remote_tag = data.get("tag_name", "").strip()
                 latest_tuple = parse_version_tuple(remote_tag)
                 result["latest_version"] = remote_tag
-                result["release_notes"] = data.get("body", "")
-                result["release_url"] = data.get("html_url", result["release_url"])
+                raw_url = str(data.get("html_url", ""))
+                if raw_url.startswith(f"https://github.com/{GITHUB_REPO}/"):
+                    result["release_url"] = raw_url
 
                 if latest_tuple > current_tuple:
                     result["update_available"] = True

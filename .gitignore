@@ -26,3 +26,6 @@ scenario_campaign_results.md
 # OS
 .DS_Store
 Thumbs.db
+
+# Reference Materials
+*.pdf

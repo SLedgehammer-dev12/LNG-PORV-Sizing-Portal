@@ -895,7 +895,9 @@ def _compute_all_results(
     )
     sizing_props = calculate_eos_mixture_properties(z_mix, t_mix_K, P1_kPa_a, eos=eos_code_val)
     Z_sizing = sizing_props['Z_gas']
-    k_sizing = sizing_props['k_mix']
+    # API 520 Part I (§5.6.2.4 & §5.6.3): sizing equations strictly require ideal gas Cp/Cv ratio
+    k_sizing = sizing_props.get('k_ideal', sizing_props['k_mix'])
+    k_sizing_real = sizing_props['k_mix']
     M_sizing = sizing_props['M_mix']
     cargo_vapor_blend_used = bool(cargo_comp_frozen and n_flash_stream > 0.0)
 
@@ -925,7 +927,9 @@ def _compute_all_results(
 
     fire_vle_res = calculate_two_phase_vle_flash(comp_dict, temperature_k=t_fire_K, pressure_kPa_a=P1_fire_kPa_a, eos=eos_code_val)
     fire_Z = fire_vle_res['Z_gas']
-    fire_k = fire_vle_res['k_mix']
+    # API 520 Part I: ideal gas ratio for sizing equations
+    fire_k = fire_vle_res.get('k_ideal', fire_vle_res['k_mix'])
+    fire_k_real = fire_vle_res['k_mix']
     fire_M_vapor = fire_vle_res['M_vapor_g_mol']
 
     fire_q_a_total = calculate_nfpa59a_air_equivalent(
@@ -979,7 +983,8 @@ def _compute_all_results(
         'fire_K_d_reference': 0.85,
         'vle_res': vle_res, 'Z_factor': Z_factor, 'k_factor': k_factor, 'rho_v': rho_v,
         'M_vapor': M_vapor, 'effective_flash_pct': effective_flash_pct, 'loads': loads,
-        'Z_sizing': Z_sizing, 'k_sizing': k_sizing, 'M_sizing': M_sizing,
+        'Z_sizing': Z_sizing, 'k_sizing': k_sizing, 'k_sizing_real': k_sizing_real,
+        'k_ideal': k_sizing, 'M_sizing': M_sizing,
         't_mix_K': t_mix_K, 'z_mix': z_mix,
         'sizing_eos_name': sizing_props.get('eos_name', eos_code_val),
         'sizing_fallback_used': bool(sizing_props.get('fallback_used', False)),
@@ -989,7 +994,8 @@ def _compute_all_results(
         'cargo_vapor_blend_used': cargo_vapor_blend_used,
         'q_a_total': q_a_total, 'q_a_per_valve': q_a_per_valve,
         'subcrit': subcrit, 'matrix': matrix,
-        'fire_res': fire_res, 'fire_Z': fire_Z, 'fire_k': fire_k, 'fire_M_vapor': fire_M_vapor,
+        'fire_res': fire_res, 'fire_Z': fire_Z, 'fire_k': fire_k, 'fire_k_real': fire_k_real,
+        'fire_M_vapor': fire_M_vapor,
         'fire_q_a_total': fire_q_a_total, 'fire_q_a_per_valve': fire_q_a_per_valve,
         'fire_subcrit': fire_subcrit, 'fire_matrix': fire_matrix,
         'governing_scenario': governing_scenario, 'governing_w_total_kg_h': governing_w_total_kg_h,
@@ -1454,7 +1460,7 @@ with exp3:
     _rc = subcrit['r_c']
     if subcrit['is_subcritical']:
         _regime = f"Subcritical Akış (r = {_r:.4f} > r_c = {_rc:.4f})"
-        _ao_formula = "A_o = (17.9 × W_valve) / (F2 × Kd × Kb × Kc × √(P1 × ΔP)) × √(T × Z / M)"
+        _ao_formula = "A_o = (17.9 × W_valve) / (F2 × Kd × Kc × √(P1 × ΔP)) × √(T × Z / M)"
         _flow_row = f"| Subcritical Akış Katsayısı (F2) | F2 | **{subcrit['F2']:.4f}** | API 520 Subcritical terimi (**kullanıldı**) |"
     else:
         _regime = f"Kritik Akış (r = {_r:.4f} ≤ r_c = {_rc:.4f})"
@@ -1474,7 +1480,7 @@ with exp3:
     | Basınç Oranı (r = P2/P1) | r | **{_r:.4f}** | {_regime} |
     {_flow_row}
     | Vana Tahliye Katsayısı | Kd | **0.85** | Gerekli alan için referans değer; vana kapasitesi modelin katalog Kd'si ile |
-    | Sırt Basıncı Düzeltmesi | Kb | **1.0** | Doğrudan atmosfere tahliye / built-up backpressure ihmalı (varsayım) |
+    | Sırt Basıncı Düzeltmesi | Kb | **1.0** | Yalnızca kritik akışta uygulanır (API 520 Eq. 13); subkritik formülde (Eq. 19) yer almaz |
     | Rupture Disc Faktörü | Kc | **1.0** | Kombinasyon yok varsayımı |
     | **API 520 Gerekli Efektif Orifis Alanı** | **A_o** | **{subcrit['A_o_mm2']:,.1f}** | **mm² ({subcrit['A_o_in2']:.1f} in²)** |
     """)

@@ -167,14 +167,6 @@ def calculate_costald_density(composition_mol_pct: dict, temperature_k: float = 
         'composition_normalized': x
     }
 
-def calculate_vapor_density(P_abs_kPa: float, temperature_k: float = 118.15, M_g_mol: float = 16.04, Z: float = 0.98) -> float:
-    """
-    Calculates saturated/relieving gas vapor density rho_v (kg/m3).
-    rho = (P * M) / (Z * R * T)
-    """
-    R_universal = 8.3144626
-    rho_v = (P_abs_kPa * M_g_mol) / (Z * R_universal * temperature_k)
-    return float(rho_v)
 
 if __name__ == '__main__':
     sample_comp = {'CH4': 89.5, 'C2H6': 5.0, 'C3H8': 2.0, 'iC4H10': 0.5, 'nC4H10': 0.5, 'iC5H12': 0.2, 'nC5H12': 0.1, 'C6plus': 0.1, 'N2': 1.5, 'CO2': 0.6}
