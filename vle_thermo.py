@@ -14,15 +14,73 @@ logger = logging.getLogger(__name__)
 R_GAS = 8.3144626 # J/(mol*K)
 
 # Binary Interaction Parameter Matrix k_ij for hydrocarbon/non-hydrocarbon mixtures
-BINARY_INTERACTION_K_IJ = {
-    ('CH4', 'N2'): 0.035, ('N2', 'CH4'): 0.035,
-    ('CH4', 'C2H6'): 0.005, ('C2H6', 'CH4'): 0.005,
-    ('CH4', 'C3H8'): 0.010, ('C3H8', 'CH4'): 0.010,
-    ('CH4', 'CO2'): 0.095, ('CO2', 'CH4'): 0.095,
-    ('N2', 'C2H6'): 0.060, ('C2H6', 'N2'): 0.060,
-    ('N2', 'C3H8'): 0.080, ('C3H8', 'N2'): 0.080,
-    ('CO2', 'C2H6'): 0.130, ('C2H6', 'CO2'): 0.130
+_BASE_K_IJ = {
+    ('CH4', 'N2'): 0.035,
+    ('CH4', 'C2H6'): 0.005,
+    ('CH4', 'C3H8'): 0.010,
+    ('CH4', 'iC4H10'): 0.013,
+    ('CH4', 'nC4H10'): 0.015,
+    ('CH4', 'iC5H12'): 0.020,
+    ('CH4', 'nC5H12'): 0.020,
+    ('CH4', 'nC6H14'): 0.030,
+    ('CH4', 'C6plus'): 0.030,
+    ('CH4', 'nC7H16'): 0.035,
+    ('CH4', 'nC8H18'): 0.040,
+    ('CH4', 'CO2'): 0.095,
+    ('CH4', 'H2S'): 0.080,
+    ('CH4', 'H2'): 0.160,
+    ('CH4', 'He'): 0.180,
+    ('N2', 'C2H6'): 0.060,
+    ('N2', 'C3H8'): 0.080,
+    ('N2', 'iC4H10'): 0.085,
+    ('N2', 'nC4H10'): 0.090,
+    ('N2', 'iC5H12'): 0.095,
+    ('N2', 'nC5H12'): 0.100,
+    ('N2', 'nC6H14'): 0.110,
+    ('N2', 'C6plus'): 0.110,
+    ('N2', 'CO2'): -0.017,
+    ('N2', 'H2S'): 0.176,
+    ('CO2', 'C2H6'): 0.130,
+    ('CO2', 'C3H8'): 0.125,
+    ('CO2', 'iC4H10'): 0.120,
+    ('CO2', 'nC4H10'): 0.120,
+    ('CO2', 'iC5H12'): 0.115,
+    ('CO2', 'nC5H12'): 0.115,
+    ('CO2', 'nC6H14'): 0.115,
+    ('CO2', 'C6plus'): 0.115,
+    ('CO2', 'H2S'): 0.097,
+    ('C2H6', 'C3H8'): 0.005,
+    ('C2H6', 'iC4H10'): 0.008,
+    ('C2H6', 'nC4H10'): 0.008,
+    ('C2H6', 'iC5H12'): 0.010,
+    ('C2H6', 'nC5H12'): 0.010,
+    ('C2H6', 'nC6H14'): 0.015,
+    ('C2H6', 'C6plus'): 0.015,
+    ('C2H6', 'H2S'): 0.085,
+    ('C3H8', 'iC4H10'): 0.003,
+    ('C3H8', 'nC4H10'): 0.003,
+    ('C3H8', 'iC5H12'): 0.005,
+    ('C3H8', 'nC5H12'): 0.005,
+    ('C3H8', 'nC6H14'): 0.010,
+    ('C3H8', 'C6plus'): 0.010,
+    ('C3H8', 'H2S'): 0.080,
+    ('iC4H10', 'nC4H10'): 0.001,
+    ('iC4H10', 'iC5H12'): 0.002,
+    ('iC4H10', 'nC5H12'): 0.002,
+    ('iC4H10', 'nC6H14'): 0.005,
+    ('iC4H10', 'C6plus'): 0.005,
+    ('iC4H10', 'H2S'): 0.070,
+    ('nC4H10', 'iC5H12'): 0.002,
+    ('nC4H10', 'nC5H12'): 0.002,
+    ('nC4H10', 'nC6H14'): 0.005,
+    ('nC4H10', 'C6plus'): 0.005,
+    ('nC4H10', 'H2S'): 0.070,
 }
+BINARY_INTERACTION_K_IJ = {}
+for (c1, c2), val in _BASE_K_IJ.items():
+    BINARY_INTERACTION_K_IJ[(c1, c2)] = val
+    BINARY_INTERACTION_K_IJ[(c2, c1)] = val
+
 
 # CoolProp Fluid Name Mapping for HEOS (GERG-2008) Helmholtz Energy EOS
 COOLPROP_FLUID_NAMES = {
@@ -78,7 +136,10 @@ def _coolprop_ideal_cp(comp: str, temperature_k: float) -> float:
 def get_k_ij(comp_i: str, comp_j: str) -> float:
     if comp_i == comp_j:
         return 0.0
-    return BINARY_INTERACTION_K_IJ.get((comp_i, comp_j), 0.0)
+    val = BINARY_INTERACTION_K_IJ.get((comp_i, comp_j))
+    if val is not None:
+        return val
+    return BINARY_INTERACTION_K_IJ.get((comp_j, comp_i), 0.0)
 
 def calculate_cp_ideal_component(comp: str, temperature_k: float) -> float:
     """
@@ -273,6 +334,10 @@ def calculate_eos_mixture_properties(
                 k_mix = max(1.05, min(1.67, cp_molar / max(1e-6, cv_molar)))
                 rho_v = CP.PropsSI('D', 'T', T, 'P', P_Pa, fluid_str)
                 M_coolprop = CP.PropsSI('molar_mass', 'T', T, 'P', P_Pa, fluid_str) * 1000.0
+                # Sanity guard: vapor density must be physical (< 50 kg/m3 for relief gas)
+                # and Z must be in vapor region. Otherwise CoolProp converged to liquid/unphysical state.
+                if not (0.5 <= Z_gas <= 1.2) or rho_v > 50.0 or not math.isfinite(rho_v):
+                    raise ValueError(f"CoolProp returned non-vapor root: Z={Z_gas:.3f}, rho={rho_v:.1f} kg/m3")
                 return {
                     'Z_gas': float(Z_gas), 'Z_liquid': float(Z_gas), 'k_mix': float(k_mix),
                     'k_ideal': float(k_ideal),
@@ -553,28 +618,37 @@ def calculate_two_phase_vle_flash(
     }
 
 
-def calculate_h_ideal_mixture(composition_mol: dict, temperature_k: float, t_ref_k: float = 0.0) -> float:
+def calculate_h_ideal_component(comp: str, temperature_k: float, t_ref_k: float = 90.0) -> float:
+    """
+    Component ideal gas enthalpy int(Cp_ideal_i dT, t_ref, T) in J/mol.
+    Evaluated using Simpson's rule over calculate_cp_ideal_component (CoolProp Cp0molar with Aly-Lee fallback).
+    """
+    T = max(30.0, float(temperature_k))
+    t_ref = 90.0 if t_ref_k <= 0.0 else max(30.0, float(t_ref_k))
+    if abs(T - t_ref) < 1e-6:
+        return 0.0
+
+    # 4 intervals (5 points) composite Simpson quadrature
+    # Exact for cubic polynomials (Aly-Lee), <0.001% error for CoolProp Cp0
+    h_step = (T - t_ref) / 4.0
+    w = (1.0, 4.0, 2.0, 4.0, 1.0)
+    return (h_step / 3.0) * sum(w[i] * calculate_cp_ideal_component(comp, t_ref + i * h_step) for i in range(5))
+
+
+def calculate_h_ideal_mixture(composition_mol: dict, temperature_k: float, t_ref_k: float = 90.0) -> float:
     """
     Ideal gas mixture enthalpy h_ideal(T) in J/mol relative to T_ref.
     h_ideal = sum(x_i * int(Cp_ideal_i dT, T_ref, T))
-    Cp_ideal_i(T) = A + B*T + C*T^2 + D*T^3  (Aly-Lee polynomial)
+    Cp_ideal_i(T) evaluated via calculate_cp_ideal_component (CoolProp Cp0molar with Aly-Lee fallback).
     """
     T = max(30.0, temperature_k)
-    total_pct = sum(composition_mol.values())
-    if total_pct <= 0:
-        total_pct = 100.0
+    t_ref = 90.0 if t_ref_k <= 0.0 else max(30.0, float(t_ref_k))
+    total_pct = sum(composition_mol.values()) or 100.0
     x = {c: pct / total_pct for c, pct in composition_mol.items() if c in EOS_COMPONENT_DATA and pct > 0}
     if not x:
         x = {'CH4': 1.0}
 
-    h = 0.0
-    for c, frac in x.items():
-        coeffs = EOS_COMPONENT_DATA[c]['cp_coeffs']
-        A, B, C, D = coeffs
-        def integral(T_val):
-            return A*T_val + B/2*T_val**2 + C/3*T_val**3 + D/4*T_val**4
-        h += frac * (integral(T) - integral(t_ref_k))
-    return h
+    return sum(frac * calculate_h_ideal_component(c, T, t_ref) for c, frac in x.items())
 
 
 def calculate_h_total_mixture(

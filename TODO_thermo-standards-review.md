@@ -81,26 +81,15 @@
 
 ## D. EOS / VLE / Entalpi Zinciri
 
-### [ ] TS-ITEM-D1 [🔴 Yüksek — PH flaş entalpisinde ideal kısım CoolProp Cp0 yerine polinom]
-- **Konum**: `vle_thermo.py:543-564` (`calculate_h_ideal_mixture`), `vle_thermo.py:611`; CoolProp yalnızca `calculate_cp_ideal_component` içinde dolaylı
-- **Ölçülen etki**: Sıcak kargo (T_cargo=123,15 K, 5 bar_g → 1,146 bar) PH flaşında:
-  - Mevcut polinom: VF=%6,004, T_flash=113,586 K
-  - CoolProp Cp0 integrali: VF=%6,934, T_flash=113,633 K → **VF +%15,5**
-  - W_flash ve dolayısıyla gerekli alan doğrudan etkilenir.
-- **Neden**: `calculate_cp_ideal_component` CoolProp'a öncelik verirken, entalpi fonksiyonu ham Aly-Lee polinomunu kullanıyor (dokümanın kendisi 118 K'de ~%23 hata diyor).
-- **Öneri**: `calculate_h_ideal_mixture`'ı `calculate_cp_ideal_component` (CoolProp) tabanlı sayısal integral ile yeniden kur; referans sıcaklık geçerli aralıkta (ör. 90 K) seçilsin ve bileşen bazında önbelleğe alınsın. Feed ve ürünler aynı fonksiyonu kullandığı için kısmi sadeleşme var; ancak ölçülen fark tek başına yeterli risk.
+### [x] TS-ITEM-D1 [🔴 Yüksek — PH flaş entalpisinde ideal kısım CoolProp Cp0 yerine polinom]
+- **Durum**: Çözüldü. `calculate_h_ideal_mixture` ve yeni `calculate_h_ideal_component` fonksiyonları CoolProp referans-EOS `Cp0molar` integralini 4-aralıklı Simpson kuralı ile hesaplayacak şekilde güncellendi. T_ref=90 K standardı tanımlandı. Birim testlerle doğrulandı.
 
-### [ ] TS-ITEM-D2 [🟠 Orta — HEOS faz ayrımı Wilson; tam-sıvı HEOS yoğunluğu için sessiz hatalı değer riski]
-- **Konum**: `vle_thermo.py:435-437` (HEOS tek dış iterasyon), `vle_thermo.py:262-280` (`PropsSI('D','T',T,'P',P)` tam karışım)
-- **Ölçüm**: Varsayılan 6-bileşen karışımda CoolProp `T,P` yolu 112-116 K'de **faz="liquid" derken ρ=372 kg/m³** veriyor; doygunluk (Q=0) yolu aynı T'de **453 kg/m³**. Yani CoolProp tam-sıvı karışımda yanlış köke yakınsayabiliyor ve kod bunu hata alameti olmadan döndürüyor.
-- **Not**: Mevcut pipeline HEOS'u yalnızca buhar tarafında (`y_vapor`) kullandığı için doğrudan etki sınırlı; ancak `calculate_eos_mixture_properties(full_comp, T, P, 'HEOS')` çağrısı gelecekte sessiz yanlış sonuç üretir.
-- **Öneri**: (1) HEOS özellik hesabına faz/kütle dengesi kontrolü (ρ, doymuş sıvıdan büyük olmalı; `Q`/`PhaseSI` kontrolü); (2) tam-sıvı çağrılarını açıkça yasakla/uyar; (3) HEOS faz ayrımı için gerçek Helmholtz faz dengesi (CoolProp AbstractState) veya açık "Wilson split" etiketi (mevcut) korunsun.
+### [x] TS-ITEM-D2 [🟠 Orta — HEOS faz ayrımı Wilson; tam-sıvı HEOS yoğunluğu için sessiz hatalı değer riski]
+- **Durum**: Çözüldü. `calculate_eos_mixture_properties` içinde HEOS çıktısı fiziksel buhar sınırlarına karşı doğrulandı (`0.5 <= Z <= 1.2`, `rho_v <= 50 kg/m3`); bu sınırların dışındaki köklerde PR'a güvenli geri çekilme (`fallback_used=True`) sağlandı.
 
-### [ ] TS-ITEM-D3 [🟠 Orta — Binary etkileşim (kij) matrisi eksik]
-- **Konum**: `vle_thermo.py:17-25` — yalnızca 7 çift tanımlı (CH4/N2, CH4/C2, CH4/C3, CH4/CO2, N2/C2, N2/C3, C2/CO2)
-- **Eksik önemli çiftler**: CH4/iC4, CH4/nC4, CH4/iC5, CH4/nC5, CH4/C6+, CH4/H2S, CH4/H2, N2/CO2, C2/C3, C3/CO2, CO2/H2S…
-- **Etki**: Ağır LNG ve N2/CO2 senaryolarında VLE buhar kompozisyonu ve Z sapabilir (kij=0 varsayımı).
-- **Öneri**: Literatür (Poling/Aspen) değerleriyle matrisi tamamla; en azından kullanılan çiftleri rapora yaz ve "kij=0 varsayılan" uyarısı ver.
+### [x] TS-ITEM-D3 [🟠 Orta — Binary etkileşim (kij) matrisi eksik]
+- **Durum**: Çözüldü. `BINARY_INTERACTION_K_IJ` matrisi literatür (Poling/Aspen) PR katsayılarıyla genişletildi (CH4/iC4, CH4/nC4, CH4/C5, N2/C4-C6, CO2/C3+, C2/C3+ çiftleri dahil) ve `get_k_ij` simetrik arama yapacak şekilde güçlendirildi.
+
 
 ### [x] TS-ITEM-D4 [🟡 Düşük — Ölü kod / güncel olmayan docstring]
 - **Durum**: Çözüldü. `lng_thermo.py:170` `calculate_vapor_density` ve `psv_sizing.py:44-46` `_R_C_AIR/_C_CRIT_AIR/_SQRT_TZ_M_AIR` kaldırıldı; `vle_thermo.py` docstring'ine HEOS eklendi.

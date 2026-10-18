@@ -867,5 +867,46 @@ def test_subcritical_orifice_area_kb_independence():
         "Subcritical orifice area must not multiply by Kb per API 520 Eq. (19)"
 
 
+def test_k_ij_expansion_and_symmetry():
+    """Verify expanded binary interaction parameters matrix and symmetric lookup."""
+    from vle_thermo import get_k_ij
+    assert get_k_ij('CH4', 'nC4H10') == 0.015
+    assert get_k_ij('nC4H10', 'CH4') == 0.015
+    assert get_k_ij('CH4', 'iC4H10') == 0.013
+    assert get_k_ij('N2', 'nC4H10') == 0.090
+    assert get_k_ij('CO2', 'C3H8') == 0.125
+    assert get_k_ij('CH4', 'CH4') == 0.0
+    assert get_k_ij('UNKNOWN', 'CH4') == 0.0
+
+
+def test_h_ideal_mixture_coolprop_integral():
+    """Verify that ideal enthalpy numerical integral is monotonic and matches reference state."""
+    from vle_thermo import calculate_h_ideal_component, calculate_h_ideal_mixture
+    # At T_ref = 90 K, enthalpy relative to 90 K must be 0
+    assert calculate_h_ideal_component('CH4', 90.0, 90.0) == 0.0
+    assert calculate_h_ideal_mixture({'CH4': 100.0}, 90.0, 90.0) == 0.0
+
+    # Enthalpy must strictly increase with temperature (positive Cp)
+    h_100 = calculate_h_ideal_mixture({'CH4': 95.0, 'C2H6': 5.0}, 100.0, 90.0)
+    h_120 = calculate_h_ideal_mixture({'CH4': 95.0, 'C2H6': 5.0}, 120.0, 90.0)
+    h_150 = calculate_h_ideal_mixture({'CH4': 95.0, 'C2H6': 5.0}, 150.0, 90.0)
+
+    assert 0 < h_100 < h_120 < h_150
+    # Average Cp between 100 and 120 K: (h_120 - h_100) / 20 K should be ~33-35 J/(mol*K)
+    cp_avg = (h_120 - h_100) / 20.0
+    assert 30.0 < cp_avg < 40.0
+
+
+def test_heos_vapor_boundary_guard():
+    """Verify that HEOS returns a physically valid vapor state or falls back to PR."""
+    from vle_thermo import calculate_eos_mixture_properties
+    # Methane-rich vapor at 118 K, 1.2 bar
+    props = calculate_eos_mixture_properties({'CH4': 98.0, 'N2': 2.0}, 118.15, 120.0, eos='HEOS')
+    assert 0.7 <= props['Z_gas'] <= 1.05
+    assert 1.0 <= props['rho_v_kg_m3'] <= 5.0
+    assert props['k_mix'] > 1.2
+
+
 if __name__ == '__main__':
     pytest.main(['-v', 'test_app.py'])
+
