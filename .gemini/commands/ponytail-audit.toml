@@ -1,0 +1,5 @@
+description = "Quality audit of the whole repo: bugs, security, load, test gaps, bloat"
+
+prompt = """
+Invoke the ponytail-audit skill: perform a ranked audit of the entire repo for bugs, security holes, slow paths, and bloat to delete or merge.
+"""

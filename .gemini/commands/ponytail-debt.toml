@@ -1,0 +1,5 @@
+description = "List every shortcut comment as a debt ledger"
+
+prompt = """
+Invoke the ponytail-debt skill: list every shortcut: and ponytail: comment in the codebase with its limit and upgrade trigger.
+"""

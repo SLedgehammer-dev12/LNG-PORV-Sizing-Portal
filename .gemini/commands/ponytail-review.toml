@@ -1,0 +1,5 @@
+description = "Quality review of current changes: bugs, security, load, tests, speed, bloat"
+
+prompt = """
+Invoke the ponytail-review skill to review the current changes like the senior developer who will be paged when they break. Review uncommitted changes, find bugs, scale risks, and bloat to delete.
+"""

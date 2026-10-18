@@ -1,0 +1,5 @@
+description = "Lazy senior dev mode: minimum code that solves the task"
+
+prompt = """
+Apply ponytail lazy senior dev mode: solve the whole problem with the smallest working change, no unnecessary code, no premature abstraction.
+"""

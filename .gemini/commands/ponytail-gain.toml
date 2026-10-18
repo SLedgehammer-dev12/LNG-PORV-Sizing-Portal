@@ -1,0 +1,5 @@
+description = "Show ponytail measured savings from benchmark"
+
+prompt = """
+Invoke the ponytail-gain skill: display ponytail measured savings in code, cost, and speed.
+"""

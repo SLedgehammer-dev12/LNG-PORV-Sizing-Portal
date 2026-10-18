@@ -1,0 +1,5 @@
+description = "Quick reference for ponytail levels, skills and commands"
+
+prompt = """
+Invoke the ponytail-help skill: show quick reference for ponytail levels, commands, and rules.
+"""
