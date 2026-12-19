@@ -996,6 +996,190 @@ def test_validate_config_dict():
         validate_config_dict(["not", "a", "dict"])
 
 
+def test_validate_config_dict_roundtrip_all_modes():
+    """All current UI mode options and legacy saved JSON strings must validate cleanly."""
+    from app import (
+        BOG_MODE_OPTIONS,
+        EOS_OPTIONS,
+        FILTER_MODE_OPTIONS,
+        FLASH_MODE_OPTIONS,
+        VALVE_TYPE_OPTIONS,
+        validate_config_dict,
+    )
+
+    for opt in EOS_OPTIONS:
+        updates, _ = validate_config_dict({'in_eos_choice': opt})
+        assert updates['in_eos_choice'] == opt
+
+    for opt in VALVE_TYPE_OPTIONS:
+        updates, _ = validate_config_dict({'in_valve_type_filter': opt})
+        assert updates['in_valve_type_filter'] == opt
+
+    for opt in BOG_MODE_OPTIONS:
+        updates, _ = validate_config_dict({'in_bog_mode': opt})
+        assert updates['in_bog_mode'] == opt
+
+    for opt in FLASH_MODE_OPTIONS:
+        updates, _ = validate_config_dict({'in_flash_mode': opt})
+        assert updates['in_flash_mode'] == opt
+
+    for opt in FILTER_MODE_OPTIONS:
+        updates, _ = validate_config_dict({'in_filter_mode': opt})
+        assert updates['in_filter_mode'] == opt
+
+    # Legacy saved strings map cleanly to current canonical options
+    legacy_updates, _ = validate_config_dict({
+        'in_eos_choice': "HEOS (GERG-2008 / CoolProp)",
+        'in_bog_mode': "Manuel Isı Girişi BOG Girişi",
+        'in_valve_type_filter': "Tümü (Pilot + Konvansiyonel + Körüklü)",
+        'in_flash_mode': "EOS VLE Flaş Oranı (%V/F)",
+    })
+    assert legacy_updates['in_eos_choice'] == EOS_OPTIONS[2]
+    assert legacy_updates['in_bog_mode'] == BOG_MODE_OPTIONS[1]
+    assert legacy_updates['in_valve_type_filter'] == VALVE_TYPE_OPTIONS[0]
+    assert legacy_updates['in_flash_mode'] == FLASH_MODE_OPTIONS[0]
+
+
+def test_unit_preset_conversion_preserves_physical_values():
+    """SI -> Imperial -> SI round-trip must preserve physical quantities within 1e-4."""
+    from app import INPUT_DEFAULTS, _convert_preset_values
+
+    imp_state = dict(INPUT_DEFAULTS)
+    imp_updates = _convert_preset_values(imp_state, "Imperial")
+    imp_state.update(imp_updates)
+
+    assert imp_state['in_P_set_unit'] == 'psi_g'
+    assert imp_state['in_Q_fill_unit'] == 'GPM (US)'
+    assert imp_state['in_T_tank_unit'] == '°F'
+
+    back_si = _convert_preset_values(imp_state, "SI")
+    for key in ('in_P_set', 'in_P_atm_min', 'in_Q_fill', 'in_V_n', 'in_T_tank'):
+        assert back_si[key] == pytest.approx(INPUT_DEFAULTS[key], rel=1e-4, abs=1e-2)
+
+
+def test_report_generator_p1_kd_and_en_i18n():
+    """P0 regression: P1 must appear (not 0.00), Kd=0.85 reference label used, UYGUN badge and EN i18n clean."""
+    from psv_sizing import SCOPE_STATEMENT
+    from report_generator import _badge_class_valve, generate_html_report
+
+    loads, Z, k, M = _default_scenario()
+    sub = calculate_api520_subcritical_orifice_area(
+        loads['w_total_kg_h'] / 3, P1_DEFAULT, P2_DEFAULT, 118.15, M, Z, k, 0.85
+    )
+    q_a = calculate_nfpa59a_air_equivalent(
+        loads['w_total_kg_s'], 118.15, Z, M, k, 0.85, P1_DEFAULT, P2_DEFAULT
+    )
+    matrix = evaluate_valve_matrix(q_a / 3, P1_DEFAULT, P2_DEFAULT)
+    matched = [
+        {
+            **m,
+            'manufacturer': 'Baker Hughes',
+            'series': '2900',
+            'type': 'Pilot Operated',
+            'dn_size': 'DN150 x DN200',
+            'status': '🌟 TAM UYGUN (Tavsiye Edilir)' if m['coverage_pct'] >= 110.0 else '✅ UYGUN (Sınırda Emniyetli)',
+        }
+        for m in matrix
+    ]
+
+    inputs = {
+        'project_name': 'I18N Test', 'V_n': 160000, 'Q_fill': 10000,
+        'P_atm_min': 906.03, 'P_atm_max': 1014.602, 'P_set': 240, 'Overpressure_pct': 10,
+        'N_working': 3, 'N_spare': 1, 'T_tank_K': 113.15, 'T_relief_K': 118.15,
+        'T_cargo_K': 112.4, 'T_fire_K': 173.15, 'P_ship_kPa_a': 590.6,
+        'flash_pct': 2.0, 'wetted_area_m2': 1200, 'insulation_factor_F': 0.15,
+        'latent_heat_kJ_kg': 510, 'K_d': 0.85, 'P1_kPa_a': P1_DEFAULT,
+        'P1_fire_kPa_a': 119.1, 'eos_choice': 'Peng-Robinson',
+        'scope_statement': SCOPE_STATEMENT,
+        'valve_type_filter': 'pilot',
+        'valve_type_filter_label': 'Yalnızca Pilot Kumandalı',
+        'max_fill_m3_h': 15200.0,
+    }
+    thermo = {
+        'density_kg_m3': 471.0, 'molar_mass_g_mol': 16.5, 'vapor_density': 1.945,
+        'Z_factor': Z, 'k_factor': k, 'M_vapor': M,
+        'fire_Z': 0.99, 'fire_k': 1.35, 'fire_M_vapor': 16.1,
+    }
+    sizing = {
+        'w_flash_kg_h': loads['w_flash_kg_h'], 'w_disp_kg_h': loads['w_disp_kg_h'],
+        'w_bog_kg_h': loads['w_bog_kg_h'], 'w_total_kg_h': loads['w_total_kg_h'],
+        'w_total_kg_s': loads['w_total_kg_s'], 'w_total_g_s': loads['w_total_kg_h'] * 1000 / 3600,
+        'q_a_total_m3_h': q_a, 'q_a_per_valve_m3_h': q_a / 3,
+        'A_o_mm2': sub['A_o_mm2'], 'A_o_in2': sub['A_o_in2'], 'w_valve_kg_h': loads['w_total_kg_h'] / 3,
+        'api_details': sub, 'fire_details': calculate_fire_scenario_load(),
+        'fire_q_a_total': 10000, 'fire_q_a_per_valve': 3333, 'fire_subcrit': sub,
+        'fire_matrix': matrix, 'governing_scenario': 'Operasyonel Senaryo (Dolum + Flaş + BOG)',
+        'governing_is_fire': False,
+        'operational_best_valve': 'Op Basis Test Valve 4x6',
+        'governing_w_total_kg_h': loads['w_total_kg_h'], 'governing_A_o_mm2': sub['A_o_mm2'],
+        'governing_matrix': matrix, 'fire_Z': 0.99, 'fire_k': 1.35, 'T_fire_K': 173.15,
+        'isenthalpic_res': {'T_flash_K': 112.4, 'flash_pct': 2.0, 'h_feed_J_mol': -6800.0, 'converged': True},
+    }
+
+    html_tr = generate_html_report(inputs, thermo, sizing, matrix, matched, language='tr', app_version='2.0.0')
+    assert f"{P1_DEFAULT:.2f}" in html_tr
+    assert "(Kd = 1.0)" not in html_tr
+    assert "Kd = 0.85" in html_tr
+    assert "Op Basis Test Valve 4x6" in html_tr
+    assert _badge_class_valve("✅ UYGUN (Sınırda Emniyetli)") == "badge-warning"
+
+    html_en = generate_html_report(inputs, thermo, sizing, matrix, matched, language='en', app_version='2.0.0')
+    assert f"{P1_DEFAULT:.2f}" in html_en
+    assert "(Kd = 1.0)" not in html_en
+    assert "Kd = 0.85" in html_en
+    assert "Op Basis Test Valve 4x6" in html_en
+    assert "Operational Case" in html_en
+    assert "Pilot-Operated Only" in html_en
+    for leaked_tr in (
+        "Bileşen", "Standart", "İstenen EOS", "operasyonel kütle dengesinden",
+        "Yaylı", "Operasyonel Senaryo", "kapsam dışıdır", "Yalnızca Pilot Kumandalı",
+        "UYGUN", "YETERSİZ", "AŞIRI BÜYÜK",
+    ):
+        assert leaked_tr not in html_en
+
+
+def test_unit_toggle_preserves_imperial_units():
+    """Toggling advanced unit selectors ON -> OFF must not reset Imperial unit keys to SI."""
+    apptest = pytest.importorskip("streamlit.testing.v1")
+    at = apptest.AppTest.from_file("app.py", default_timeout=180)
+    at.run()
+    assert not at.exception
+
+    at.button(key="btn_preset_imp").click().run()
+    assert not at.exception
+    assert at.session_state['in_P_set_unit'] == 'psi_g'
+    assert at.session_state['in_T_tank_unit'] == '°F'
+
+    at.checkbox(key="in_show_unit_selectors").set_value(True).run()
+    assert not at.exception
+    assert at.session_state['in_P_set_unit'] == 'psi_g'
+    assert at.session_state['in_T_tank_unit'] == '°F'
+
+    # Toggle OFF and run an extra rerun (mirrors Streamlit's GC cycle)
+    at.checkbox(key="in_show_unit_selectors").set_value(False).run()
+    at.run()
+    assert not at.exception
+    assert at.session_state['in_P_set_unit'] == 'psi_g'
+    assert at.session_state['in_T_tank_unit'] == '°F'
+
+
+def test_solve_max_fill_respects_manual_flash_mode():
+    """Manual flash rate must drive _solve_max_fill_m3_h instead of placeholder flash_mass_pct."""
+    from app import _solve_max_fill_m3_h
+
+    valve = {'air_capacity_m3_h': 40000.0}
+    common = dict(
+        n_working=3, p1_kpa=117.0, p2_kpa=90.6, t_mix_k=118.15,
+        z_sizing=0.96, m_sizing=16.2, k_sizing=1.32,
+        rho_feed=471.0, rho_v_disp=1.945, w_bog_kg_h=2000.0,
+        flash_mass_pct=2.0, q_hi_hint=50000.0,
+    )
+    q_zero_flash = _solve_max_fill_m3_h(valve, **common, flash_manual_mode=True, w_flash_manual_kg_h=0.0)
+    q_high_flash = _solve_max_fill_m3_h(valve, **common, flash_manual_mode=True, w_flash_manual_kg_h=50000.0)
+    assert q_zero_flash is not None and q_high_flash is not None
+    assert q_zero_flash > q_high_flash
+
+
 if __name__ == '__main__':
     pytest.main(['-v', 'test_app.py'])
 

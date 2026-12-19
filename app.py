@@ -8,6 +8,7 @@ Kapsam dışı: API 520 Part II tesisat analizi, API 625 / API 620 App. Q tank t
 tank basınç-vakum koruması ve sertifikalı vana kapasitesi teyidi.
 """
 
+import html
 import json
 import logging
 import math
@@ -18,7 +19,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from lng_thermo import calculate_costald_density
-from psv_database import get_db_fingerprint, search_matching_valves
+from psv_database import get_db_fingerprint, load_psv_database, search_matching_valves
 from psv_sizing import (
     SCOPE_STATEMENT,
     STANDARD_EDITIONS,
@@ -64,54 +65,153 @@ logging.getLogger("streamlit.elements.lib.policies").setLevel(logging.ERROR)
 # Page Config
 st.set_page_config(
     page_title="LNG PORV Emniyet Vanası Ön Boyutlandırma Portalı",
-    page_icon="⚓",
+    page_icon="🛡️",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="auto"
 )
 
-# Custom CSS with High Contrast WCAG AA Compliance
+# System-Theme Compatible CSS (Light + Dark via currentColor / inherit, WCAG AA >= 4.5:1)
 st.markdown("""
 <style>
-    .stApp {
-        background-color: #0f172a;
-        color: #f8fafc;
+    :root {
+        --accent-primary: #0369a1;
+        --status-ok-bg: #047857;
+        --status-warn-bg: #92400e;
+        --status-err-bg: #b91c1c;
+        --status-fg: #ffffff;
     }
     .main-header {
-        background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
-        border: 1px solid #334155;
+        background-color: color-mix(in srgb, currentColor 5%, transparent);
+        border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
         border-radius: 12px;
-        padding: 20px;
-        margin-bottom: 25px;
-        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.3);
+        padding: 18px 22px;
+        margin-bottom: 18px;
+        color: inherit;
     }
-    .main-title {
-        color: #38bdf8;
-        font-size: 24px;
+    h1.main-title {
+        color: inherit;
+        font-size: 1.5rem;
         font-weight: 700;
-        margin: 0;
+        line-height: 1.35;
+        letter-spacing: -0.02em;
+        margin: 0 0 6px 0;
+    }
+    .version-tag {
+        font-size: 0.875rem;
+        font-weight: 600;
+        color: color-mix(in srgb, currentColor 76%, transparent);
+        margin-left: 8px;
+        font-variant-numeric: tabular-nums;
     }
     .sub-title {
-        color: #94a3b8;
-        font-size: 14px;
-        margin-top: 5px;
-    }
-    .metric-card {
-        background-color: #1e293b;
-        border: 1px solid #334155;
-        border-radius: 10px;
-        padding: 14px;
-        text-align: center;
-        box-shadow: 0 2px 4px rgba(0,0,0,0.2);
-    }
-    .metric-value {
-        color: #38bdf8;
-        font-size: 19px;
-        font-weight: 700;
-    }
-    .metric-label {
-        color: #cbd5e1;
-        font-size: 12px;
+        color: color-mix(in srgb, currentColor 76%, transparent);
+        font-size: 0.875rem;
+        line-height: 1.45;
         margin-top: 4px;
+    }
+    .scope-note {
+        color: inherit;
+        font-size: 0.8125rem;
+        line-height: 1.45;
+        margin-top: 8px;
+        padding-top: 8px;
+        border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+    }
+    .decision-card, .metric-card {
+        background-color: color-mix(in srgb, currentColor 5%, transparent);
+        border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+        border-radius: 12px;
+        padding: 14px 16px;
+        margin-bottom: 12px;
+        height: 100%;
+        color: inherit;
+    }
+    [data-testid="stHorizontalBlock"]:has(.decision-card) {
+        align-items: stretch !important;
+        margin-bottom: 12px;
+    }
+    [data-testid="stHorizontalBlock"]:has(.decision-card) [data-testid="stColumn"],
+    [data-testid="stHorizontalBlock"]:has(.decision-card) [data-testid="stColumn"] div:has(.decision-card) {
+        display: flex !important;
+        flex-direction: column !important;
+        flex: 1 1 auto !important;
+    }
+    .decision-card {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        flex: 1 1 auto;
+        margin-bottom: 0;
+    }
+    @media (max-width: 768px) {
+        .decision-card {
+            margin-bottom: 12px;
+        }
+    }
+    .decision-label, .metric-label {
+        color: color-mix(in srgb, currentColor 76%, transparent);
+        font-size: 0.78rem;
+        font-weight: 600;
+        line-height: 1.35;
+        margin-bottom: 6px;
+    }
+    .decision-value, .metric-value {
+        color: inherit;
+        font-size: 1.2rem;
+        font-weight: 700;
+        line-height: 1.35;
+        font-variant-numeric: tabular-nums;
+    }
+    .decision-sub, .metric-subtext {
+        color: color-mix(in srgb, currentColor 76%, transparent);
+        font-size: 0.78rem;
+        line-height: 1.35;
+        margin-top: 6px;
+        font-variant-numeric: tabular-nums;
+    }
+    .status-badge {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        line-height: 1.4;
+        color: var(--status-fg);
+        margin-right: 6px;
+        vertical-align: middle;
+    }
+    .status-ok { background-color: var(--status-ok-bg); }
+    .status-warn { background-color: var(--status-warn-bg); }
+    .status-err { background-color: var(--status-err-bg); }
+    .stMarkdown p, .stMarkdown li {
+        max-width: 74ch;
+        text-wrap: pretty;
+    }
+    [data-testid="stCaptionContainer"] {
+        color: inherit !important;
+        opacity: 0.78 !important;
+    }
+    [data-testid="stCaptionContainer"] p {
+        color: inherit !important;
+    }
+    [data-baseweb="tab"][aria-selected="true"],
+    [data-baseweb="tab"][aria-selected="true"] p,
+    button[role="tab"][aria-selected="true"] p {
+        color: inherit !important;
+        font-weight: 600;
+    }
+    table, [data-testid="stDataFrame"] {
+        font-variant-numeric: tabular-nums;
+    }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+        outline: 2px solid var(--accent-primary) !important;
+        outline-offset: 2px !important;
+    }
+    @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+            transition-duration: 0.01ms !important;
+            animation-duration: 0.01ms !important;
+        }
     }
 </style>
 """, unsafe_allow_html=True)
@@ -119,11 +219,168 @@ st.markdown("""
 # Header Section
 st.markdown(f"""
 <div class="main-header">
-    <div class="main-title">⚓ LNG PORV Emniyet Vanası Ön Boyutlandırma Portalı <span style="font-size: 15px; color: #38bdf8; font-weight: 500;">v{CURRENT_VERSION}</span></div>
+    <h1 class="main-title">LNG PORV Emniyet Vanası Ön Boyutlandırma Portalı<span class="version-tag">v{CURRENT_VERSION}</span></h1>
     <div class="sub-title">Çoklu EOS (PR / SRK / GERG-2008), İzentalpik PH-Flaş (h₁=h₂), Dinamik k(T,P), COSTALD Termodinamik ve API 520 Part I / API 521 Ön Boyutlandırma</div>
-    <div class="sub-title" style="color:#fbbf24;">ℹ️ Kapsam: PORV ön boyutlandırma. API 520 Part II tesisat analizi, API 625 / API 620 App. Q tank tasarımı ve sertifikalı kapasite teyidi kapsam dışıdır.</div>
+    <div class="scope-note"><strong>Kapsam:</strong> PORV ön boyutlandırma (API 520 Part I / API 521 / NFPA 59A). API 520 Part II tesisat analizi, API 625 / API 620 App. Q tank tasarımı ve sertifikalı kapasite teyidi kapsam dışıdır.</div>
 </div>
 """, unsafe_allow_html=True)
+
+# --- SINGLE-SOURCE OPTION LISTS & PRESETS ---
+EOS_OPTIONS = [
+    "Peng-Robinson (PR 1976)",
+    "Soave-Redlich-Kwong (SRK)",
+    "HEOS (GERG-2008 Helmholtz Energy EOS)",
+    "İdeal Gaz (Ideal Gas)",
+]
+VALVE_TYPE_OPTIONS = [
+    "Tümü (Pilot + Yaylı)",
+    "Yalnızca Pilot Kumandalı",
+    "Yalnızca Yaylı",
+]
+BOG_MODE_OPTIONS = [
+    "Otomatik (BOR %/gün Tank Hacminden)",
+    "Manuel BOG Debisi Girişi",
+]
+FLASH_MODE_OPTIONS = [
+    "İzentalpik Flaş (PH-Flash, EOS)",
+    "Sabit Flaş Oranı (%)",
+    "Manuel Debi Girişi",
+]
+FLASH_BASIS_OPTIONS = [
+    "Molar (mol/mol) - fiziksel V/F",
+    "Kütlesel (kg/kg) - doğrudan kütle oranı",
+]
+TCARGO_MODE_OPTIONS = [
+    "Otomatik (Azot İçeriği & Doygunluk Esaslı)",
+    "Manuel Sıcaklık Girişi",
+]
+FILTER_MODE_OPTIONS = [
+    "Tüm Uygun Vanaları Göster (%90 - %200 Kapasite)",
+    "Yalnızca Uyumlu Vanaları Göster (%100 - %200 Kapasite)",
+]
+REPORT_LANG_OPTIONS = ["Türkçe (TR)", "English (EN)"]
+
+LNG_COMPOSITION_PRESETS = {
+    "Standart LNG (Varsayılan)": {'CH4': 90.5, 'C2H6': 5.5, 'C3H8': 2.5, 'iC4H10': 0.5, 'nC4H10': 0.5, 'N2': 0.5},
+    "Lean LNG (Yüksek CH4)": {'CH4': 96.5, 'C2H6': 2.5, 'C3H8': 0.5, 'N2': 0.5},
+    "Rich LNG (Ağır Bileşenli)": {'CH4': 86.0, 'C2H6': 8.5, 'C3H8': 3.5, 'iC4H10': 0.8, 'nC4H10': 0.8, 'N2': 0.4},
+    "Yüksek Azotlu LNG (High-N2)": {'CH4': 90.0, 'C2H6': 5.0, 'C3H8': 2.0, 'iC4H10': 0.5, 'nC4H10': 0.5, 'N2': 2.0},
+}
+
+UNIT_PRESETS = {
+    "SI": {
+        'in_V_n_unit': 'm³',
+        'in_Q_fill_unit': 'm³/h',
+        'in_P_atm_min_unit': 'mbar_a',
+        'in_P_atm_max_unit': 'mbar_a',
+        'in_P_set_unit': 'mbar_g',
+        'in_P_ship_unit': 'bar_g',
+        'in_T_fire_unit': '°C',
+        'in_T_tank_unit': '°C',
+        'in_T_relief_unit': '°C',
+        'in_T_cargo_unit': '°C',
+        'in_rho_unit': 'kg/m³',
+        'in_w_flash_unit': 'kg/h',
+        'in_w_bog_unit': 'kg/h',
+    },
+    "Imperial": {
+        'in_V_n_unit': 'Barrel (bbl)',
+        'in_Q_fill_unit': 'GPM (US)',
+        'in_P_atm_min_unit': 'psi_a',
+        'in_P_atm_max_unit': 'psi_a',
+        'in_P_set_unit': 'psi_g',
+        'in_P_ship_unit': 'psi_g',
+        'in_T_fire_unit': '°F',
+        'in_T_tank_unit': '°F',
+        'in_T_relief_unit': '°F',
+        'in_T_cargo_unit': '°F',
+        'in_rho_unit': 'lb/ft³',
+        'in_w_flash_unit': 'lb/h',
+        'in_w_bog_unit': 'lb/h',
+    },
+}
+
+_UNIT_CONVERSION_PAIRS = [
+    ('in_V_n', 'in_V_n_unit', 'volume'),
+    ('in_Q_fill', 'in_Q_fill_unit', 'volumetric_flow'),
+    ('in_P_atm_min', 'in_P_atm_min_unit', 'pressure_abs'),
+    ('in_P_atm_max', 'in_P_atm_max_unit', 'pressure_abs'),
+    ('in_P_set', 'in_P_set_unit', 'pressure_gauge'),
+    ('in_P_ship', 'in_P_ship_unit', 'pressure_gauge'),
+    ('in_T_fire', 'in_T_fire_unit', 'temperature'),
+    ('in_T_tank', 'in_T_tank_unit', 'temperature'),
+    ('in_T_relief', 'in_T_relief_unit', 'temperature'),
+    ('in_T_cargo', 'in_T_cargo_unit', 'temperature'),
+    ('in_rho_manual', 'in_rho_unit', 'density'),
+    ('in_w_flash_manual', 'in_w_flash_unit', 'mass_flow'),
+    ('in_w_bog_manual', 'in_w_bog_unit', 'mass_flow'),
+]
+
+
+def _kelvin_to_unit(k_val: float, target_unit: str) -> float:
+    """Converts Kelvin temperature to °C, K, °F, or °R."""
+    u = target_unit.strip()
+    if u in ('°C', 'C', 'Celsius'):
+        return float(k_val - 273.15)
+    if u in ('K', 'Kelvin'):
+        return float(k_val)
+    if u in ('°F', 'F', 'Fahrenheit'):
+        return float((k_val - 273.15) * (9.0 / 5.0) + 32.0)
+    if u in ('°R', 'R', 'Rankine'):
+        return float(k_val * (9.0 / 5.0))
+    raise ValueError(f"Bilinmeyen sıcaklık birimi: '{target_unit}'")
+
+
+def _convert_preset_values(state_dict: dict, target_system: str) -> dict:
+    """Pure conversion helper returning updated numeric values & unit keys for SI or Imperial."""
+    if target_system not in UNIT_PRESETS:
+        raise ValueError(f"Geçersiz birim sistemi: {target_system}")
+    target_units = UNIT_PRESETS[target_system]
+    updates = {}
+    for val_key, unit_key, kind in _UNIT_CONVERSION_PAIRS:
+        cur_val = float(state_dict.get(val_key, INPUT_DEFAULTS[val_key]))
+        cur_unit = state_dict.get(unit_key, INPUT_DEFAULTS[unit_key])
+        new_unit = target_units[unit_key]
+        if cur_unit == new_unit:
+            updates[unit_key] = new_unit
+            updates[val_key] = cur_val
+            continue
+        if kind == 'volume':
+            base = convert_volume_to_m3(cur_val, cur_unit)
+            new_val = base / VOLUME_UNITS[new_unit]
+        elif kind == 'volumetric_flow':
+            base = convert_volumetric_flow_to_m3_h(cur_val, cur_unit)
+            new_val = base / VOLUMETRIC_FLOW_UNITS[new_unit]
+        elif kind == 'pressure_abs':
+            base = convert_pressure_to_mbar(cur_val, cur_unit, is_gauge=False)
+            new_val = base / PRESSURE_UNITS_ABS[new_unit]
+        elif kind == 'pressure_gauge':
+            base = convert_pressure_to_mbar(cur_val, cur_unit, is_gauge=True)
+            new_val = base / PRESSURE_UNITS_GAUGE[new_unit]
+        elif kind == 'temperature':
+            base_k = convert_temperature_to_kelvin(cur_val, cur_unit)
+            new_val = _kelvin_to_unit(base_k, new_unit)
+        elif kind == 'density':
+            base = convert_density_to_kg_m3(cur_val, cur_unit)
+            new_val = base / DENSITY_UNITS[new_unit]
+        elif kind == 'mass_flow':
+            base = convert_mass_flow_to_kg_h(cur_val, cur_unit)
+            new_val = base / MASS_FLOW_UNITS[new_unit]
+        else:
+            raise ValueError(f"Bilinmeyen dönüşüm tipi: {kind}")
+        updates[unit_key] = new_unit
+        updates[val_key] = round(float(new_val), 4)
+    return updates
+
+
+def _apply_unit_preset(target_system: str) -> None:
+    """Applies SI or Imperial unit preset to st.session_state while preserving physical values."""
+    updates = _convert_preset_values(dict(st.session_state), target_system)
+    for k, v in updates.items():
+        st.session_state[k] = v
+        if f"_ui_{k}" in st.session_state:
+            st.session_state[f"_ui_{k}"] = v
+
 
 # --- SIDEBAR INPUT DEFAULTS (tek kaynak: kaydet/yükle ve doğrulama için) ---
 INPUT_DEFAULTS = {
@@ -139,46 +396,154 @@ INPUT_DEFAULTS = {
     'in_T_fire': -100.0, 'in_T_fire_unit': '°C',
     'in_fire_overpressure_pct': 21.0,
     'in_fire_q_constant': '70.9 (34.500 Btu/h·ft² - drenaj/söndürme yok)',
-    'in_flash_basis': "Molar (mol/mol) - fiziksel V/F",
+    'in_flash_basis': FLASH_BASIS_OPTIONS[0],
     'in_T_tank': -160.0, 'in_T_tank_unit': '°C',
     'in_T_relief': -155.0, 'in_T_relief_unit': '°C',
     'in_auto_sat_temp': True,
     'in_override_rho': False, 'in_rho_manual': 471.0, 'in_rho_unit': 'kg/m³',
     'in_cargo_diff': False,
     'in_P_ship': 5.0, 'in_P_ship_unit': 'bar_g',
-    'in_tcargo_mode': "Otomatik (Azot İçeriği & Doygunluk Esaslı)",
+    'in_tcargo_mode': TCARGO_MODE_OPTIONS[0],
     'in_p_voyage_mbar_g': 100.0, 'in_delta_t_transfer': 0.50,
     'in_T_cargo': -161.0, 'in_T_cargo_unit': '°C',
-    'in_flash_mode': "İzentalpik Flaş (PH-Flash, EOS)",
+    'in_flash_mode': FLASH_MODE_OPTIONS[0],
     'in_w_flash_manual': 94200.0, 'in_w_flash_unit': 'kg/h',
     'in_manual_flash_pct': 2.0,
-    'in_bog_mode': "Otomatik (BOR %/gün Tank Hacminden)",
+    'in_bog_mode': BOG_MODE_OPTIONS[0],
     'in_bor_pct_per_day': 0.10,
     'in_w_bog_manual': 1570.0, 'in_w_bog_unit': 'kg/h',
-    'in_eos_choice': "Peng-Robinson (PR 1976)",
-    'in_valve_type_filter': "Yalnızca Pilot Kumandalı",
-    'in_filter_mode': "Tüm Uygun Vanaları Göster (%90 - %200 Kapasite)",
-    'in_show_all_valves': True,
-    'in_report_language': "Türkçe (TR)",
+    'in_eos_choice': EOS_OPTIONS[0],
+    'in_valve_type_filter': VALVE_TYPE_OPTIONS[1],
+    'in_filter_mode': FILTER_MODE_OPTIONS[0],
+    'in_show_unit_selectors': False,
+    'in_report_language': REPORT_LANG_OPTIONS[0],
     'in_project_name': "LNG Depolama Tesisi - PORV Boyutlandırma",
     'in_project_revision': "Rev. 0",
     'in_project_prepared_by': "",
     'in_project_checked_by': "",
 }
+DEFAULT_ACTIVE_COMPS = ['CH4', 'C2H6', 'C3H8', 'iC4H10', 'nC4H10', 'N2']
+DEFAULT_VALS = {'CH4': 90.50, 'C2H6': 5.50, 'C3H8': 2.50, 'iC4H10': 0.50, 'nC4H10': 0.50, 'N2': 0.50}
+
+
+def _reset_to_defaults() -> None:
+    """Resets all application inputs and LNG compositions to factory defaults."""
+    for _k, _v in INPUT_DEFAULTS.items():
+        st.session_state[_k] = _v
+        st.session_state.pop(f"_ui_{_k}", None)
+    st.session_state['active_components'] = DEFAULT_ACTIVE_COMPS.copy()
+    for _c in EOS_COMPONENT_DATA:
+        st.session_state[f"comp_{_c}"] = DEFAULT_VALS.get(_c, 0.0)
+        st.session_state.pop(f"cargo_{_c}", None)
+    st.session_state['cargo_comps'] = DEFAULT_ACTIVE_COMPS.copy()
+    st.session_state.pop('_last_loaded_file_id', None)
+    st.session_state.pop('_upload_warnings', None)
+
+
+@st.cache_data(show_spinner=False)
+def _cached_bubble_point(comp_frozen: tuple, pressure_kPa_a: float, eos: str) -> float:
+    """Cached wrapper for bubble-point temperature calculations on UI reruns."""
+    return calculate_bubble_point_temperature(dict(comp_frozen), pressure_kPa_a=pressure_kPa_a, eos=eos)
+
+
+def _sync_unit_widget(ui_key: str, target_key: str) -> None:
+    """Syncs decoupled unit selectbox widget value back to canonical session state."""
+    st.session_state[target_key] = st.session_state[ui_key]
+
+
+def _render_unit_number_input(
+    label: str, val_key: str, unit_key: str, unit_options: list,
+    show_units: bool, value_override=None, **number_kwargs
+):
+    """Renders either a paired value+unit row or a single full-width input using the active unit."""
+    cur_unit = st.session_state.get(unit_key, INPUT_DEFAULTS[unit_key])
+    if cur_unit not in unit_options:
+        cur_unit = unit_options[0]
+    default_val = INPUT_DEFAULTS[val_key] if value_override is None else value_override
+    if show_units:
+        ui_unit_key = f"_ui_{unit_key}"
+        col_val, col_u = st.columns([3, 2], vertical_alignment="bottom")
+        with col_val:
+            val = st.number_input(label, value=default_val, key=val_key, **number_kwargs)
+        with col_u:
+            unit = st.selectbox(
+                f"{label} Birimi",
+                unit_options,
+                index=unit_options.index(cur_unit),
+                key=ui_unit_key,
+                on_change=_sync_unit_widget,
+                args=(ui_unit_key, unit_key),
+                label_visibility="collapsed",
+            )
+        return val, unit
+    val = st.number_input(f"{label} ({cur_unit})", value=default_val, key=val_key, **number_kwargs)
+    return val, cur_unit
+
+
 for _k, _v in INPUT_DEFAULTS.items():
     if _k not in st.session_state:
         st.session_state[_k] = _v
 
 # Sidebar Input Controls with Dynamic Unit Selectors & EOS Selector
-st.sidebar.header("⚙️ Girdi, EOS ve Birim Ayarları")
+st.sidebar.header("Girdi, EOS ve Birim Ayarları")
 
-with st.sidebar.expander("🔄 Güncelleme Yönetimi & Versiyon", expanded=False):
+_is_imperial_active = (
+    st.session_state.get('in_P_set_unit') == UNIT_PRESETS['Imperial']['in_P_set_unit']
+    and st.session_state.get('in_Q_fill_unit') == UNIT_PRESETS['Imperial']['in_Q_fill_unit']
+)
+
+with st.sidebar.container():
+    _q_col1, _q_col2 = st.sidebar.columns(2)
+    with _q_col1:
+        if st.button(
+            "SI Birimleri",
+            key="btn_preset_si",
+            type="secondary" if _is_imperial_active else "primary",
+            width="stretch",
+        ):
+            _apply_unit_preset("SI")
+            st.rerun()
+    with _q_col2:
+        if st.button(
+            "Imperial Birimleri",
+            key="btn_preset_imp",
+            type="primary" if _is_imperial_active else "secondary",
+            width="stretch",
+        ):
+            _apply_unit_preset("Imperial")
+            st.rerun()
+
+    show_unit_selectors = st.sidebar.checkbox(
+        "Gelişmiş birim seçicileri göster",
+        value=INPUT_DEFAULTS['in_show_unit_selectors'],
+        key='in_show_unit_selectors',
+        help="Kapalıyken tüm girdiler üstteki global SI / Imperial birimini kullanır. Açarak her alanı bağımsız birimde değiştirebilirsiniz.",
+    )
+
+    if st.session_state.get('_confirm_reset', False):
+        st.sidebar.warning("Tüm girdiler ve kompozisyonlar varsayılan değerlere dönsün mü?")
+        _r_col1, _r_col2 = st.sidebar.columns(2)
+        with _r_col1:
+            if st.button("Evet, Sıfırla", key="btn_confirm_reset_yes", type="primary", width="stretch"):
+                _reset_to_defaults()
+                st.session_state['_confirm_reset'] = False
+                st.rerun()
+        with _r_col2:
+            if st.button("İptal", key="btn_confirm_reset_no", width="stretch"):
+                st.session_state['_confirm_reset'] = False
+                st.rerun()
+    else:
+        if st.sidebar.button("Varsayılanlara Sıfırla", key="btn_reset_defaults", width="stretch"):
+            st.session_state['_confirm_reset'] = True
+            st.rerun()
+
+with st.sidebar.expander("Güncelleme Yönetimi ve Versiyon", expanded=False):
     ver_info = get_version_info()
     st.markdown(f"**Mevcut Sürüm:** `v{ver_info['current_version']}`")
     st.caption(f"**Yayın Kanalı:** {ver_info['release_channel']}")
     st.caption(f"**Derleme Tarihi:** {ver_info['build_date']}")
 
-    if st.button("🔔 Güncellemeleri Denetle", key="btn_check_updates"):
+    if st.button("Güncellemeleri Denetle", key="btn_check_updates"):
         with st.spinner("Sürüm durumu denetleniyor..."):
             upd_res = check_for_updates()
             if upd_res["update_available"]:
@@ -188,13 +553,8 @@ with st.sidebar.expander("🔄 Güncelleme Yönetimi & Versiyon", expanded=False
 
 
 eos_choice = st.sidebar.selectbox(
-    "📊 Termodinamik Durum Denklemi (EOS)",
-    [
-        "Peng-Robinson (PR 1976)",
-        "Soave-Redlich-Kwong (SRK)",
-        "HEOS (GERG-2008 Helmholtz Energy EOS)",
-        "İdeal Gaz (Ideal Gas)"
-    ],
+    "Termodinamik Durum Denklemi (EOS)",
+    EOS_OPTIONS,
     index=0,
     key='in_eos_choice',
     help="VLE Flaş dengesi, Z sıkıştırılabilirlik faktörü ve dinamik Cp/Cv k_mix(T,P) hesabı için EOS modeli. "
@@ -209,102 +569,96 @@ elif 'HEOS' in eos_choice or 'GERG' in eos_choice:
 elif 'İdeal' in eos_choice:
     eos_code = 'IDEAL'
 
-input_tab1, input_tab2, input_tab3 = st.sidebar.tabs(["Saha & Operasyon", "LNG Kompozisyon Kataloğu", "Flaş BOG Modu"])
+input_tab1, input_tab2, input_tab3 = st.sidebar.tabs(["Saha ve Operasyon", "LNG Kompozisyon", "Flaş ve BOG"])
 
 with input_tab1:
-    st.subheader("1. Tank & Saha Şartları")
+    st.subheader("1. Tank ve Saha Şartları")
 
-    col_v, col_vu = st.columns([3, 2])
-    with col_v:
-        V_n_input = st.number_input("Tank Net Hacmi (V_n)", value=160000.0, step=5000.0, min_value=1.0, key='in_V_n')
-    with col_vu:
-        V_n_unit = st.selectbox("Hacim Birimi", list(VOLUME_UNITS.keys()), index=0, key='in_V_n_unit')
+    V_n_input, V_n_unit = _render_unit_number_input(
+        "Tank Net Hacmi (V_n)", 'in_V_n', 'in_V_n_unit',
+        list(VOLUME_UNITS.keys()), show_unit_selectors, step=5000.0, min_value=1.0
+    )
     V_n = convert_volume_to_m3(V_n_input, V_n_unit)
 
-    col_q, col_qu = st.columns([3, 2])
-    with col_q:
-        Q_fill_input = st.number_input("Max. LNG Dolum Debisi (Q_fill)", value=10000.0, step=500.0, min_value=1.0, key='in_Q_fill')
-    with col_qu:
-        Q_fill_unit = st.selectbox("Dolum Debi Birimi", list(VOLUMETRIC_FLOW_UNITS.keys()), index=0, key='in_Q_fill_unit')
+    Q_fill_input, Q_fill_unit = _render_unit_number_input(
+        "Max. LNG Dolum Debisi (Q_fill)", 'in_Q_fill', 'in_Q_fill_unit',
+        list(VOLUMETRIC_FLOW_UNITS.keys()), show_unit_selectors, step=500.0, min_value=1.0
+    )
     Q_fill = convert_volumetric_flow_to_m3_h(Q_fill_input, Q_fill_unit)
 
-    col_pmin, col_pmin_u = st.columns([3, 2])
-    with col_pmin:
-        P_atm_min_input = st.number_input("Min. Atmosferik Basınç (P_atm,min)", value=906.03, format="%.2f", min_value=100.0, key='in_P_atm_min')
-    with col_pmin_u:
-        P_atm_min_unit = st.selectbox("Min Patm Birimi", list(PRESSURE_UNITS_ABS.keys()), index=0, key='in_P_atm_min_unit')
+    P_atm_min_input, P_atm_min_unit = _render_unit_number_input(
+        "Min. Atmosferik Basınç (P_atm,min)", 'in_P_atm_min', 'in_P_atm_min_unit',
+        list(PRESSURE_UNITS_ABS.keys()), show_unit_selectors, format="%.3f", min_value=0.0
+    )
     P_atm_min = convert_pressure_to_mbar(P_atm_min_input, P_atm_min_unit, is_gauge=False)
 
-    col_pmax, col_pmax_u = st.columns([3, 2])
-    with col_pmax:
-        P_atm_max_input = st.number_input("Max. Atmosferik Basınç (P_atm,max)", value=1014.602, format="%.3f", min_value=100.0, key='in_P_atm_max')
-    with col_pmax_u:
-        P_atm_max_unit = st.selectbox("Max Patm Birimi", list(PRESSURE_UNITS_ABS.keys()), index=0, key='in_P_atm_max_unit')
+    P_atm_max_input, P_atm_max_unit = _render_unit_number_input(
+        "Max. Atmosferik Basınç (P_atm,max)", 'in_P_atm_max', 'in_P_atm_max_unit',
+        list(PRESSURE_UNITS_ABS.keys()), show_unit_selectors, format="%.3f", min_value=0.0
+    )
     P_atm_max = convert_pressure_to_mbar(P_atm_max_input, P_atm_max_unit, is_gauge=False)
 
     st.subheader("2. PORV Emniyet Vanası Ayarları")
-    col_pset, col_pset_u = st.columns([3, 2])
-    with col_pset:
-        P_set_input = st.number_input("PORV Set Basıncı (P_set)", value=240.0, step=10.0, min_value=1.0, key='in_P_set')
-    with col_pset_u:
-        P_set_unit = st.selectbox("Set Basınç Birimi", list(PRESSURE_UNITS_GAUGE.keys()), index=0, key='in_P_set_unit')
+    P_set_input, P_set_unit = _render_unit_number_input(
+        "PORV Set Basıncı (P_set)", 'in_P_set', 'in_P_set_unit',
+        list(PRESSURE_UNITS_GAUGE.keys()), show_unit_selectors, step=1.0, format="%.3f", min_value=0.0
+    )
     P_set = convert_pressure_to_mbar(P_set_input, P_set_unit, is_gauge=True)
 
-    Overpressure_pct = st.number_input("İzin Verilen Overpressure (%)", value=10.0, step=1.0, min_value=0.0, max_value=50.0, key='in_Overpressure_pct')
+    Overpressure_pct = st.number_input("İzin Verilen Overpressure (%)", value=INPUT_DEFAULTS['in_Overpressure_pct'], step=1.0, min_value=0.0, max_value=50.0, key='in_Overpressure_pct')
 
     col_v1, col_v2 = st.columns(2)
     with col_v1:
-        N_working = st.number_input("Çalışan Vana (N)", value=3, min_value=1, max_value=10, key='in_N_working')
+        N_working = st.number_input("Çalışan Vana (N)", value=INPUT_DEFAULTS['in_N_working'], min_value=1, max_value=10, key='in_N_working')
     with col_v2:
-        N_spare = st.number_input("Yedek Vana (+1)", value=1, min_value=0, max_value=5, key='in_N_spare')
+        N_spare = st.number_input("Yedek Vana (+1)", value=INPUT_DEFAULTS['in_N_spare'], min_value=0, max_value=5, key='in_N_spare')
 
     valve_type_choice = st.radio(
         "Vana Tipi Filtresi (Aday Havuzu):",
-        ["Tümü (Pilot + Yaylı)", "Yalnızca Pilot Kumandalı", "Yalnızca Yaylı"],
-        index=1, key='in_valve_type_filter',
+        VALVE_TYPE_OPTIONS,
+        index=1,
+        key='in_valve_type_filter',
         help="Pilot kumandalı ve yaylı vanalar farklı kapasite/Kd ve karşı basınç davranışına sahiptir. "
              "PORV uygulaması için 'Yalnızca Pilot Kumandalı' seçilmesi önerilir; tip karışımı seçim sonuçlarını etkiler."
     )
     valve_type_code = ('pilot' if valve_type_choice.startswith("Yalnızca Pilot")
                        else 'spring' if valve_type_choice.startswith("Yalnızca Yaylı") else 'all')
 
-    st.subheader("3. Yangın Senaryosu (Fire Case) Şartları")
-    wetted_area_m2 = st.number_input("Islatılmış Tank Yüzey Alanı (A_wetted, m²)", value=1200.0, step=100.0, min_value=1.0, key='in_wetted_area_m2')
+    st.subheader("3. Yangın Senaryosu (Fire Case)")
+    wetted_area_m2 = st.number_input("Islatılmış Tank Yüzey Alanı (A_wetted, m²)", value=INPUT_DEFAULTS['in_wetted_area_m2'], step=100.0, min_value=1.0, key='in_wetted_area_m2')
     col_f1, col_f2 = st.columns(2)
     with col_f1:
-        insulation_factor_F = st.number_input("Yalıtım Faktörü (F)", value=0.15, min_value=0.01, max_value=1.0, step=0.05, key='in_insulation_factor_F', help="0.15 yalıtımlı tank, 1.0 yalıtımsız tank")
+        insulation_factor_F = st.number_input("Yalıtım Faktörü (F)", value=INPUT_DEFAULTS['in_insulation_factor_F'], min_value=0.01, max_value=1.0, step=0.05, key='in_insulation_factor_F', help="0.15 yalıtımlı tank, 1.0 yalıtımsız tank")
     with col_f2:
-        latent_heat_kJ_kg = st.number_input("Gizli Isı (L, kJ/kg)", value=510.0, step=10.0, min_value=10.0, key='in_latent_heat_kJ_kg')
-    col_tfire, col_tfire_u = st.columns([3, 2])
-    with col_tfire:
-        T_fire_input = st.number_input("Yangın Tahliye Sıcaklığı (T_fire)", value=-100.0, step=5.0, key='in_T_fire', help="Yangın senaryosunda tahliye edilen gazın beklenen sıcaklığı")
-    with col_tfire_u:
-        T_fire_unit = st.selectbox("Yangın T Birimi", ['°C', 'K', '°F', '°R'], index=0, key='in_T_fire_unit')
+        latent_heat_kJ_kg = st.number_input("Gizli Isı (L, kJ/kg)", value=INPUT_DEFAULTS['in_latent_heat_kJ_kg'], step=10.0, min_value=10.0, key='in_latent_heat_kJ_kg')
+
+    T_fire_input, T_fire_unit = _render_unit_number_input(
+        "Yangın Tahliye Sıcaklığı (T_fire)", 'in_T_fire', 'in_T_fire_unit',
+        ['°C', 'K', '°F', '°R'], show_unit_selectors, step=5.0,
+        help="Yangın senaryosunda tahliye edilen gazın beklenen sıcaklığı"
+    )
     T_fire_K = convert_temperature_to_kelvin(T_fire_input, T_fire_unit)
 
     col_fop, col_fqc = st.columns([2, 3])
     with col_fop:
-        fire_overpressure_pct = st.number_input("Yangın Overpressure (%)", value=21.0, step=1.0, min_value=0.0, max_value=50.0, key='in_fire_overpressure_pct',
+        fire_overpressure_pct = st.number_input("Yangın Overpressure (%)", value=INPUT_DEFAULTS['in_fire_overpressure_pct'], step=1.0, min_value=0.0, max_value=50.0, key='in_fire_overpressure_pct',
                                                 help="API 520/NFPA 59A yangın senaryosunda izin verilen maksimum aşırı basınç %21'dir.")
     with col_fqc:
         fire_q_constant_choice = st.selectbox(
-            "Yangın Isı Girişi Korelasyon Katsayısı C (API 521, SI seti)",
+            "Yangın Isı Girişi Katsayısı C (API 521, SI)",
             [
                 "70.9 (34.500 Btu/h·ft² - drenaj/söndürme yok)",
                 "43.2 (21.000 Btu/h·ft² - drenaj + söndürme mevcut)"
             ],
-            index=0, key='in_fire_q_constant'
+            index=0,
+            key='in_fire_q_constant'
         )
     fire_coefficient_c_si = 70.9 if fire_q_constant_choice.startswith('70.9') else 43.2
     st.caption(
-        "ℹ️ C, ısı akısı değil; `Q_fire = C × F × A^0.82` korelasyon katsayısıdır (birim kW/m^1,64). "
+        "C, ısı akısı değil; `Q_fire = C × F × A^0.82` korelasyon katsayısıdır (birim kW/m^1,64). "
         "Yangın vana kapasitesi her modelin **katalog Kd değeri** ile hesaplanır; gerekli alan referans olarak Kd=0.85 ile gösterilir. "
         "Kd=1.0 yalnızca ilgili model için üretici tarafından sertifikalandırılmışsa geçerlidir."
     )
-
-# Session State for Dynamic Gas Composition Editor
-DEFAULT_ACTIVE_COMPS = ['CH4', 'C2H6', 'C3H8', 'iC4H10', 'nC4H10', 'N2']
-DEFAULT_VALS = {'CH4': 90.50, 'C2H6': 5.50, 'C3H8': 2.50, 'iC4H10': 0.50, 'nC4H10': 0.50, 'N2': 0.50}
 
 # Initialize all composition session state keys early (for save/load)
 if 'active_components' not in st.session_state:
@@ -314,8 +668,23 @@ for c_key, val in DEFAULT_VALS.items():
         st.session_state[f"comp_{c_key}"] = val
 
 with input_tab2:
-    st.subheader("3. Dinamik LNG Kompozisyon Düzenleyicisi")
-    st.caption("18 Gazlı Katalogdan bileşen seçip ekleyebilir ve mol yüzdelerini düzenleyebilirsiniz:")
+    st.subheader("4. LNG Kompozisyon Düzenleyicisi")
+    st.caption("18 gazlı katalogdan bileşen seçebilir veya hazır LNG profillerinden birini uygulayabilirsiniz:")
+
+    _preset_col1, _preset_col2 = st.columns([3, 2], vertical_alignment="bottom")
+    with _preset_col1:
+        _selected_lng_preset = st.selectbox(
+            "Kompozisyon Ön Ayarı",
+            list(LNG_COMPOSITION_PRESETS.keys()),
+            key="ui_lng_preset_choice",
+        )
+    with _preset_col2:
+        if st.button("Ön Ayarı Uygula", key="btn_apply_lng_preset", width="stretch"):
+            _preset_vals = LNG_COMPOSITION_PRESETS[_selected_lng_preset]
+            st.session_state['active_components'] = list(_preset_vals.keys())
+            for _c in EOS_COMPONENT_DATA:
+                st.session_state[f"comp_{_c}"] = float(_preset_vals.get(_c, 0.0))
+            st.rerun()
 
     # Multiselect component picker
     available_comps = list(EOS_COMPONENT_DATA.keys())
@@ -325,14 +694,11 @@ with input_tab2:
         default=st.session_state['active_components'],
         format_func=lambda key: EOS_COMPONENT_DATA[key]['name']
     )
-    if not selected_comps:
-        st.error("❌ **Hata**: Kompozisyon hesabı için en az 1 adet gaz bileşeni seçilmelidir!")
-        st.stop()
 
-    st.session_state['active_components'] = selected_comps
+    if selected_comps:
+        st.session_state['active_components'] = selected_comps
 
-    # Auto-normalize button
-    if st.button("⚡ Kompozisyonu Otomatik %100'e Eşitle (Normalize)"):
+    if st.button("Kompozisyonu %100'e Eşitle (Normalize)", key="btn_normalize_tank"):
         curr_sum = sum(st.session_state.get(f"comp_{k}", 0.0) for k in selected_comps)
         if curr_sum > 0:
             for k in selected_comps:
@@ -341,100 +707,113 @@ with input_tab2:
 
     # Dynamic inputs for selected active components
     comp_dict = {}
-    st.markdown("**Aktif Gaz Mol Yüzdeleri (%):**")
-    for k in selected_comps:
-        val = st.number_input(
-            f"{EOS_COMPONENT_DATA[k]['name']} %",
-            min_value=0.0,
-            max_value=100.0,
-            key=f"comp_{k}",
-            step=0.1,
-            format="%.2f"
-        )
-        comp_dict[k] = val
+    if selected_comps:
+        st.markdown("**Aktif Gaz Mol Yüzdeleri (%):**")
+        for k in selected_comps:
+            val = st.number_input(
+                f"{EOS_COMPONENT_DATA[k]['name']} %",
+                min_value=0.0,
+                max_value=100.0,
+                value=float(DEFAULT_VALS.get(k, 0.0)),
+                key=f"comp_{k}",
+                step=0.1,
+                format="%.2f"
+            )
+            comp_dict[k] = val
+    else:
+        st.error("Kompozisyon hesabı için en az 1 adet gaz bileşeni seçilmelidir.")
+
+    total_composition_pct = sum(comp_dict.values())
+
+    if abs(total_composition_pct - 100.0) < 0.01:
+        st.success(f"Mol Toplamı: **%{total_composition_pct:.2f}** (Geçerli)")
+    elif total_composition_pct < 100.0:
+        st.warning(f"Mol Toplamı: **%{total_composition_pct:.2f}** (Eksik: %{100.0 - total_composition_pct:.2f})")
+    else:
+        st.error(f"Mol Toplamı: **%{total_composition_pct:.2f}** (Fazla: %{total_composition_pct - 100.0:.2f})")
 
     # Tank basıncındaki doygunluk sıcaklığı (sıcaklık varsayılanları ve tutarlılık kontrolü için)
     P_tank_est_kPa = (P_set + P_atm_min) / 10.0
-    try:
-        t_bp_est = calculate_bubble_point_temperature(comp_dict, pressure_kPa_a=P_tank_est_kPa, eos=eos_code)
-    except Exception as _bp_err:
-        logger.warning(f"Tank doygunluk sıcaklığı hesaplanamadı: {_bp_err}")
-        t_bp_est = 112.45
+    t_bp_est = 112.45
+    if comp_dict and total_composition_pct > 0.0:
+        try:
+            t_bp_est = _cached_bubble_point(tuple(sorted(comp_dict.items())), P_tank_est_kPa, eos_code)
+        except Exception as _bp_err:
+            logger.warning(f"Tank doygunluk sıcaklığı hesaplanamadı: {_bp_err}")
 
-    st.subheader("4. Kriyojenik Sıcaklık Girdileri")
+    st.subheader("5. Sıcaklık ve Yoğunluk Girdileri")
     auto_sat_temp = st.checkbox(
         "Tank doygunluk sıcaklığına otomatik eşitle (T_tank = T_relief = T_doygun)",
-        value=st.session_state.get('in_auto_sat_temp', True), key='in_auto_sat_temp',
+        value=st.session_state.get('in_auto_sat_temp', True),
+        key='in_auto_sat_temp',
         help="İşaretliyken sıvı ve buhar sıcaklıkları tank basıncındaki gerçek doygunluk sıcaklığına eşitlenir "
              "(termodinamik olarak tutarlı konservatif varsayılan). Kapatarak manuel değer girebilirsiniz."
     )
     if auto_sat_temp:
-        st.session_state['in_T_tank_unit'] = 'K'
-        st.session_state['in_T_tank'] = round(t_bp_est, 2)
-        st.session_state['in_T_relief_unit'] = 'K'
-        st.session_state['in_T_relief'] = round(t_bp_est, 2)
+        _cur_t_unit = st.session_state.get('in_T_tank_unit', '°C')
+        _cur_r_unit = st.session_state.get('in_T_relief_unit', '°C')
+        st.session_state['in_T_tank'] = round(_kelvin_to_unit(t_bp_est, _cur_t_unit), 2)
+        st.session_state['in_T_relief'] = round(_kelvin_to_unit(t_bp_est, _cur_r_unit), 2)
         st.info(
-            f"🌡️ Tank doygunluk sıcaklığı (P_tank = {P_tank_est_kPa:.1f} kPa_a): "
+            f"Tank doygunluk sıcaklığı (P_tank = {P_tank_est_kPa:.1f} kPa_a): "
             f"**{t_bp_est:.2f} K ({t_bp_est - 273.15:.2f} °C)** → T_tank ve T_relief bu değere eşitlendi."
         )
     else:
-        st.caption(f"💡 *Tank Basıncındaki Doygunluk (Kaynama) Sıcaklığı:* **{t_bp_est:.2f} K ({t_bp_est - 273.15:.2f} °C)**")
+        st.caption(f"Tank basıncındaki doygunluk (kaynama) sıcaklığı: **{t_bp_est:.2f} K ({t_bp_est - 273.15:.2f} °C)**")
 
-    col_ttank, col_ttank_u = st.columns([3, 2])
-    with col_ttank:
-        T_tank_input = st.number_input("Tank LNG Sıcaklığı (T_tank)", value=-160.0, step=1.0, key='in_T_tank',
-                                       disabled=auto_sat_temp,
-                                       help="Tankta bulunan LNG'nin sıcaklığı. COSTALD sıvı yoğunluğu bu sıcaklıkta hesaplanır.")
-    with col_ttank_u:
-        T_tank_unit = st.selectbox("Tank T Birimi", ['°C', 'K', '°F', '°R'], index=0, key="in_T_tank_unit", disabled=auto_sat_temp)
+    T_tank_input, T_tank_unit = _render_unit_number_input(
+        "Tank LNG Sıcaklığı (T_tank)", 'in_T_tank', 'in_T_tank_unit',
+        ['°C', 'K', '°F', '°R'], show_unit_selectors,
+        value_override=round(_kelvin_to_unit(t_bp_est, st.session_state.get('in_T_tank_unit', '°C')), 2) if auto_sat_temp else INPUT_DEFAULTS['in_T_tank'],
+        step=1.0, disabled=auto_sat_temp,
+        help="Tankta bulunan LNG'nin sıcaklığı. COSTALD sıvı yoğunluğu bu sıcaklıkta hesaplanır."
+    )
     T_tank_K = convert_temperature_to_kelvin(T_tank_input, T_tank_unit)
 
-    col_trel, col_trel_u = st.columns([3, 2])
-    with col_trel:
-        T_relief_input = st.number_input("Tahliye Buhar Sıcaklığı (T_relief)", value=-155.0, step=1.0, key='in_T_relief',
-                                         disabled=auto_sat_temp,
-                                         help="Tahliye edilen buharın sıcaklığı; Z, k, ρ_v ve M_vapor bu sıcaklıkta hesaplanır.")
-    with col_trel_u:
-        T_relief_unit = st.selectbox("Buhar T Birimi", ['°C', 'K', '°F', '°R'], index=0, key="in_T_relief_unit", disabled=auto_sat_temp)
+    T_relief_input, T_relief_unit = _render_unit_number_input(
+        "Tahliye Buhar Sıcaklığı (T_relief)", 'in_T_relief', 'in_T_relief_unit',
+        ['°C', 'K', '°F', '°R'], show_unit_selectors,
+        value_override=round(_kelvin_to_unit(t_bp_est, st.session_state.get('in_T_relief_unit', '°C')), 2) if auto_sat_temp else INPUT_DEFAULTS['in_T_relief'],
+        step=1.0, disabled=auto_sat_temp,
+        help="Tahliye edilen buharın sıcaklığı; Z, k, ρ_v ve M_vapor bu sıcaklıkta hesaplanır."
+    )
     T_relief_K = convert_temperature_to_kelvin(T_relief_input, T_relief_unit)
 
     if not auto_sat_temp and abs(T_relief_K - t_bp_est) > 2.0:
         _sign = "sıcak" if T_relief_K > t_bp_est else "soğuk"
         st.warning(
-            f"⚠️ **Tahliye Buhar Sıcaklığı Tutarsızlığı:** Seçilen T_relief ({T_relief_K:.2f} K) tank doygunluğundan "
+            f"**Tahliye Buhar Sıcaklığı Tutarsızlığı:** Seçilen T_relief ({T_relief_K:.2f} K) tank doygunluğundan "
             f"({t_bp_est:.2f} K) **{abs(T_relief_K - t_bp_est):.2f} K {_sign}**. Buhar özellikleri (ρ_v, Z, M_vapor) bu "
             f"sıcaklıkta hesaplandığından dolum/taşma yükü ve gerekli orifis alanı değişir. "
             f"Doygunluk sıcaklığını kullanmak için otomatik eşitlemeyi açın."
         )
 
-    total_composition_pct = sum(comp_dict.values())
-    if abs(total_composition_pct - 100.0) < 0.01:
-        st.success(f"✅ Mol Toplamı: **%{total_composition_pct:.2f}** (Kusursuz)")
-    elif total_composition_pct < 100.0:
-        st.warning(f"⚠️ Mol Toplamı: **%{total_composition_pct:.2f}** (Eksik: %{100.0 - total_composition_pct:.2f})")
+    if comp_dict and total_composition_pct > 0.0:
+        costald_res = calculate_costald_density(comp_dict, temperature_k=T_tank_K)
+        rho_lng_calculated = costald_res['density_kg_m3']
+        M_mix_calculated = costald_res['molar_mass_g_mol']
     else:
-        st.error(f"❌ Mol Toplamı: **%{total_composition_pct:.2f}** (Fazla: %{total_composition_pct - 100.0:.2f})")
+        rho_lng_calculated = 471.0
+        M_mix_calculated = 17.5
 
-    costald_res = calculate_costald_density(comp_dict, temperature_k=T_tank_K)
-    rho_lng_calculated = costald_res['density_kg_m3']
-    M_mix_calculated = costald_res['molar_mass_g_mol']
-
-    st.info(f"**COSTALD Sıvı Yoğunluğu ({T_tank_input:.1f} {T_tank_unit})**: {rho_lng_calculated:.2f} kg/m³")
-    st.info(f"**Sıvı Faz Mol Kütlesi (M_liquid)**: {M_mix_calculated:.2f} g/mol")
+    _m_rho1, _m_rho2 = st.columns(2)
+    with _m_rho1:
+        st.metric(f"COSTALD ρ ({T_tank_input:.1f} {T_tank_unit})", f"{rho_lng_calculated:.2f} kg/m³")
+    with _m_rho2:
+        st.metric("Sıvı M_liquid", f"{M_mix_calculated:.2f} g/mol")
 
     override_rho = st.checkbox("Sıvı Yoğunluğunu Manuel Değiştir", value=False, key='in_override_rho')
     if override_rho:
-        col_rho, col_rhou = st.columns([3, 2])
-        with col_rho:
-            rho_input = st.number_input("Manuel LNG Yoğunluğu", value=471.0, key='in_rho_manual')
-        with col_rhou:
-            rho_unit = st.selectbox("Yoğunluk Birimi", list(DENSITY_UNITS.keys()), index=0, key='in_rho_unit')
+        rho_input, rho_unit = _render_unit_number_input(
+            "Manuel LNG Yoğunluğu", 'in_rho_manual', 'in_rho_unit',
+            list(DENSITY_UNITS.keys()), show_unit_selectors
+        )
         rho_lng = convert_density_to_kg_m3(rho_input, rho_unit)
     else:
         rho_lng = rho_lng_calculated
 
     # Kargo LNG Kompozisyonu (Tanktan Farklı)
-    st.subheader("4b. Kargo LNG Kompozisyonu (İzentalpik Flaş İçin)")
+    st.markdown("**Kargo LNG Kompozisyonu (İzentalpik Flaş İçin)**")
     cargo_diff = st.checkbox("Kargo LNG Kompozisyonu Tanktakinden Farklı", value=False, key='in_cargo_diff',
                              help="İşaretlenirse gemi kargosunun kompozisyonu tanktan ayrı girilir. Karışım flaş hesabında kargo kompozisyonu kullanılır.")
     cargo_comp_dict = None
@@ -448,155 +827,158 @@ with input_tab2:
             key="cargo_comps"
         )
         if not cargo_selected:
-            st.error("❌ En az 1 gaz bileşeni seçilmelidir!")
-            st.stop()
-        cargo_comp_dict = {}
-        for k in cargo_selected:
-            default_cargo_val = st.session_state.get(f"cargo_{k}", 90.0 if k == 'CH4' else 2.0)
-            val = st.number_input(
-                f"Kargo {EOS_COMPONENT_DATA[k]['name']} %",
-                min_value=0.0, max_value=100.0,
-                value=default_cargo_val,
-                key=f"cargo_{k}",
-                step=0.1, format="%.2f"
-            )
-            cargo_comp_dict[k] = val
-        cargo_total = sum(cargo_comp_dict.values())
-        if abs(cargo_total - 100.0) < 0.01:
-            st.success(f"✅ Kargo Mol Toplamı: **%{cargo_total:.2f}**")
-        elif cargo_total < 100.0:
-            st.warning(f"⚠️ Kargo Mol Toplamı: **%{cargo_total:.2f}** (Eksik: %{100.0 - cargo_total:.2f})")
+            st.error("En az 1 kargo gaz bileşeni seçilmelidir.")
+            cargo_comp_dict = {}
         else:
-            st.error(f"❌ Kargo Mol Toplamı: **%{cargo_total:.2f}** (Fazla: %{cargo_total - 100.0:.2f})")
-        if st.button("⚡ Kargo Kompozisyonunu %100'e Eşitle", key="norm_cargo"):
-            if cargo_total > 0:
-                for k in cargo_selected:
-                    st.session_state[f"cargo_{k}"] = round((st.session_state.get(f"cargo_{k}", 0.0) / cargo_total) * 100.0, 3)
-                st.rerun()
-        st.caption("💡 *Kargo LNG sıcaklığı ve transfer koşulları **Tab 3 (Flaş BOG Modu)** sekmesinden azot içeriğine ve gemi seyrine göre otomatik veya manuel olarak yönetilmektedir.*")
+            cargo_comp_dict = {}
+            for k in cargo_selected:
+                default_cargo_val = st.session_state.get(f"cargo_{k}", 90.0 if k == 'CH4' else 2.0)
+                val = st.number_input(
+                    f"Kargo {EOS_COMPONENT_DATA[k]['name']} %",
+                    min_value=0.0, max_value=100.0,
+                    value=default_cargo_val,
+                    key=f"cargo_{k}",
+                    step=0.1, format="%.2f"
+                )
+                cargo_comp_dict[k] = val
+            cargo_total = sum(cargo_comp_dict.values())
+            if abs(cargo_total - 100.0) < 0.01:
+                st.success(f"Kargo Mol Toplamı: **%{cargo_total:.2f}**")
+            elif cargo_total < 100.0:
+                st.warning(f"Kargo Mol Toplamı: **%{cargo_total:.2f}** (Eksik: %{100.0 - cargo_total:.2f})")
+            else:
+                st.error(f"Kargo Mol Toplamı: **%{cargo_total:.2f}** (Fazla: %{cargo_total - 100.0:.2f})")
+            if st.button("Kargo Kompozisyonunu %100'e Eşitle", key="norm_cargo"):
+                if cargo_total > 0:
+                    for k in cargo_selected:
+                        st.session_state[f"cargo_{k}"] = round((st.session_state.get(f"cargo_{k}", 0.0) / cargo_total) * 100.0, 3)
+                    st.rerun()
+        st.caption("Kargo sıcaklığı ve transfer koşulları **Flaş ve BOG** sekmesinden yönetilmektedir.")
     else:
         cargo_comp_dict = None
 
 with input_tab3:
-    st.subheader("5. Gemi Kargo ve Transfer Koşulları (İzentalpik Flaş İçin)")
-    col_pship, col_pship_u = st.columns([3, 2])
-    with col_pship:
-        P_ship_input = st.number_input("Gemi Pompa Çıkış Basıncı (P_ship)", value=5.0, step=0.5, min_value=0.1, key='in_P_ship',
-                                       help="Gemi pompa çıkış basıncı (tipik 4-8 bar_g). Boru hattı kayıpları + tank girişine kadar olan toplam basınç düşüşü izentalpik kabul edilir (konservatif). Gerçek flaş tank girişinde P_tank'a genleşmeyle oluşur.")
-    with col_pship_u:
-        P_ship_unit = st.selectbox("P_ship Birimi", list(PRESSURE_UNITS_GAUGE.keys()), index=0, key="in_P_ship_unit")
+    st.subheader("6. Gemi Kargo, Transfer ve Flaş BOG Modu")
+    P_ship_input, P_ship_unit = _render_unit_number_input(
+        "Gemi Pompa Çıkış Basıncı (P_ship)", 'in_P_ship', 'in_P_ship_unit',
+        list(PRESSURE_UNITS_GAUGE.keys()), show_unit_selectors, step=0.5, min_value=0.0,
+        help="Gemi pompa çıkış basıncı (tipik 4-8 bar_g). Boru hattı kayıpları + tank girişine kadar olan toplam basınç düşüşü izentalpik kabul edilir (konservatif). Gerçek flaş tank girişinde P_tank'a genleşmeyle oluşur."
+    )
     P_ship_mbar_g = convert_pressure_to_mbar(P_ship_input, P_ship_unit, is_gauge=True)
 
     # Cargo LNG Temperature & Nitrogen-aware auto calculation
-    st.markdown("##### 🌡️ Gemi / Kargo LNG Sıcaklığı ($T_{\\text{cargo}}$)")
+    st.markdown("**Gemi / Kargo LNG Sıcaklığı (T_cargo)**")
     tcargo_mode = st.radio(
         "Kargo LNG Sıcaklığı Belirleme Yöntemi:",
-        ["Otomatik (Azot İçeriği & Doygunluk Esaslı)", "Manuel Sıcaklık Girişi"],
-        index=0, key='in_tcargo_mode',
+        TCARGO_MODE_OPTIONS,
+        index=0,
+        key='in_tcargo_mode',
         help="Otomatik: Gemi seyir basıncında kargo kompozisyonunun doygunluk sıcaklığını hesaplar. Azot varlığı kaynama noktasını düşürür ve flaşı artırır. Manuel: Saha ölçüm verisi (TT) girilir."
     )
 
     active_flash_comp = cargo_comp_dict if (cargo_diff and cargo_comp_dict) else comp_dict
-    n2_mol_pct = active_flash_comp.get('N2', 0.0)
+    n2_mol_pct = active_flash_comp.get('N2', 0.0) if active_flash_comp else 0.0
     P_tank_est_kPa = (P_set + P_atm_min) / 10.0
 
-    if tcargo_mode == "Otomatik (Azot İçeriği & Doygunluk Esaslı)":
-        with st.expander("⚙️ Otomatik Hesap Parametreleri (Gemi Seyir Basıncı & Hat Isısı)", expanded=False):
+    if tcargo_mode == TCARGO_MODE_OPTIONS[0]:
+        with st.expander("Otomatik Hesap Parametreleri (Gemi Seyir Basıncı ve Hat Isısı)", expanded=False):
             col_pvoyage, col_dth = st.columns(2)
             with col_pvoyage:
-                p_voyage_mbar_g = st.number_input("Gemi Seyir Tank Basıncı (mbar_g)", value=100.0, step=10.0, min_value=0.0, key='in_p_voyage_mbar_g',
+                p_voyage_mbar_g = st.number_input("Gemi Seyir Tank Basıncı (mbar_g)", value=INPUT_DEFAULTS['in_p_voyage_mbar_g'], step=10.0, min_value=0.0, key='in_p_voyage_mbar_g',
                                                   help="Gemi tanklarında seyir esnasında tutulan pozitif basınç (tipik 50-200 mbar_g).")
             with col_dth:
-                delta_t_transfer = st.number_input("Pompa & Hat Isı Girdisi (ΔT, °C)", value=0.50, step=0.1, min_value=0.0, key='in_delta_t_transfer',
+                delta_t_transfer = st.number_input("Pompa & Hat Isı Girdisi (ΔT, °C)", value=INPUT_DEFAULTS['in_delta_t_transfer'], step=0.1, min_value=0.0, key='in_delta_t_transfer',
                                                    help="Kargo pompalarının hidrolik ısınması ve transfer hattından gelen ısı transferi (tipik +0.3 ile +0.8 °C).")
 
         P_voyage_kPa_a = (p_voyage_mbar_g + P_atm_min) / 10.0
-        try:
-            t_sat_ship = calculate_bubble_point_temperature(active_flash_comp, pressure_kPa_a=P_voyage_kPa_a, eos=eos_code)
-        except Exception:
-            t_sat_ship = 111.66
+        t_sat_ship = 111.66
+        if active_flash_comp and sum(active_flash_comp.values()) > 0.0:
+            try:
+                t_sat_ship = _cached_bubble_point(tuple(sorted(active_flash_comp.items())), P_voyage_kPa_a, eos_code)
+            except Exception:
+                t_sat_ship = 111.66
 
         T_cargo_K = t_sat_ship + delta_t_transfer
         T_cargo_C = T_cargo_K - 273.15
         T_cargo_input = round(T_cargo_C, 2)
 
         if n2_mol_pct > 0.05:
-            st.success(
-                f"🔵 **Azot (%{n2_mol_pct:.2f} mol) Tespit Edildi:** Azotun çok düşük kaynama noktası (-195.8 °C) nedeniyle "
-                f"gemi doygunluk sıcaklığı **{t_sat_ship:.2f} K ({t_sat_ship - 273.15:.2f} °C)** değerine inmiştir. "
-                f"Hat ısınması (+{delta_t_transfer:.2f} K) ile tank giriş sıcaklığı: **{T_cargo_K:.2f} K ({T_cargo_C:.2f} °C)**."
+            st.info(
+                f"**Azot (%{n2_mol_pct:.2f} mol) Tespit Edildi:** Gemi doygunluk sıcaklığı "
+                f"**{t_sat_ship:.2f} K ({t_sat_ship - 273.15:.2f} °C)**; hat ısınması (+{delta_t_transfer:.2f} K) ile "
+                f"tank giriş sıcaklığı: **{T_cargo_K:.2f} K ({T_cargo_C:.2f} °C)**."
             )
         else:
             st.info(
-                f"⚪ **Azot İçermeyen Kompozisyon:** Saf hidrokarbonlar için {p_voyage_mbar_g:.0f} mbar_g gemi basıncında doygunluk "
-                f"sıcaklığı **{t_sat_ship:.2f} K ({t_sat_ship - 273.15:.2f} °C)**. "
-                f"Hat ısınması (+{delta_t_transfer:.2f} K) ile tank giriş sıcaklığı: **{T_cargo_K:.2f} K ({T_cargo_C:.2f} °C)**."
+                f"**Azot İçermeyen Kompozisyon:** {p_voyage_mbar_g:.0f} mbar_g gemi basıncında doygunluk sıcaklığı "
+                f"**{t_sat_ship:.2f} K ({t_sat_ship - 273.15:.2f} °C)**; hat ısınması (+{delta_t_transfer:.2f} K) ile "
+                f"tank giriş sıcaklığı: **{T_cargo_K:.2f} K ({T_cargo_C:.2f} °C)**."
             )
 
-        # Subcooling / VF netliği: kargo tank basıncında doygunluğun altındaysa dolum flaşı oluşmaz
-        try:
-            t_bp_tank_cargo = calculate_bubble_point_temperature(active_flash_comp, pressure_kPa_a=P_tank_est_kPa, eos=eos_code)
-        except Exception:
-            t_bp_tank_cargo = t_bp_est
+        t_bp_tank_cargo = t_bp_est
+        if active_flash_comp and sum(active_flash_comp.values()) > 0.0:
+            try:
+                t_bp_tank_cargo = _cached_bubble_point(tuple(sorted(active_flash_comp.items())), P_tank_est_kPa, eos_code)
+            except Exception:
+                t_bp_tank_cargo = t_bp_est
         if T_cargo_K < t_bp_tank_cargo:
             _dT_gerekli = max(0.0, t_bp_tank_cargo - t_sat_ship)
             st.warning(
-                f"⚠️ **Subcooled Kargo → Dolum Flaşı Yok (VF = %0):** T_cargo ({T_cargo_K:.2f} K) tank doygunluk sıcaklığının "
+                f"**Subcooled Kargo → Dolum Flaşı Yok (VF = %0):** T_cargo ({T_cargo_K:.2f} K) tank doygunluk sıcaklığının "
                 f"({t_bp_tank_cargo:.2f} K) **{t_bp_tank_cargo - T_cargo_K:.2f} K altında**. Tank basıncı seyir basıncından yüksek "
-                f"olduğundan kargo tankta aşırı soğumuş durumdadır ve izentalpik genleşmede buharlaşma olmaz. "
+                f"olduğundan izentalpik genleşmede buharlaşma olmaz. "
                 f"Flaş oluşması için hat ısı girdisi **ΔT ≥ {_dT_gerekli:.2f} K** olmalı ya da manuel modda "
                 f"T_cargo ≥ **{t_bp_tank_cargo - 273.15:.2f} °C** girilmelidir."
             )
         else:
             st.success(
-                f"🟢 **Doymuş/Kızgın Kargo:** T_cargo ({T_cargo_K:.2f} K) ≥ tank doygunluğu ({t_bp_tank_cargo:.2f} K) → "
+                f"**Doymuş/Kızgın Kargo:** T_cargo ({T_cargo_K:.2f} K) ≥ tank doygunluğu ({t_bp_tank_cargo:.2f} K) → "
                 f"izentalpik genleşmede dolum flaşı oluşur."
             )
     else:
-        col_tcargo, col_tcargo_u = st.columns([3, 2])
-        with col_tcargo:
-            T_cargo_input = st.number_input("Kargo LNG Giriş Sıcaklığı (T_cargo)", value=-161.0, step=0.5, key='in_T_cargo',
-                                            help="Gemi manifoldundan veya tank girişinde ölçülen gerçek LNG sıcaklığı.")
-        with col_tcargo_u:
-            T_cargo_unit = st.selectbox("Kargo T Birimi", ['°C', 'K', '°F', '°R'], index=0, key="in_T_cargo_unit")
+        T_cargo_input, T_cargo_unit = _render_unit_number_input(
+            "Kargo LNG Giriş Sıcaklığı (T_cargo)", 'in_T_cargo', 'in_T_cargo_unit',
+            ['°C', 'K', '°F', '°R'], show_unit_selectors, step=0.5,
+            help="Gemi manifoldundan veya tank girişinde ölçülen gerçek LNG sıcaklığı."
+        )
         T_cargo_K = convert_temperature_to_kelvin(T_cargo_input, T_cargo_unit)
         T_cargo_C = T_cargo_K - 273.15
 
-        try:
-            t_tank_bp = calculate_bubble_point_temperature(active_flash_comp, pressure_kPa_a=P_tank_est_kPa, eos=eos_code)
-            if T_cargo_K < (t_tank_bp - 0.2):
-                st.info(
-                    f"ℹ️ **Aşırı Soğutulmuş Kargo (Subcooled):** T_cargo ({T_cargo_C:.2f} °C) < Tank Doygunluk ({t_tank_bp - 273.15:.2f} °C). "
-                    f"Tank basıncında sıvı subcooled olduğundan saf hidrokarbon flaşı %0 olabilir (azot çözünmüşse azot flaşı oluşur)."
-                )
-            else:
-                st.warning(
-                    f"⚠️ **Doymuş/Kızgın Sıvı:** T_cargo ({T_cargo_C:.2f} °C) ≥ Tank Doygunluk ({t_tank_bp - 273.15:.2f} °C). "
-                    f"Tank girişinde genleşmeyle doğrudan termodinamik flaş gazlaşması gerçekleşecektir."
-                )
-        except Exception as _bp_err:
-            logger.warning(f"Kargo doygunluk sıcaklığı hesaplanamadı: {_bp_err}")
+        if active_flash_comp and sum(active_flash_comp.values()) > 0.0:
+            try:
+                t_tank_bp = _cached_bubble_point(tuple(sorted(active_flash_comp.items())), P_tank_est_kPa, eos_code)
+                if T_cargo_K < (t_tank_bp - 0.2):
+                    st.info(
+                        f"**Aşırı Soğutulmuş Kargo (Subcooled):** T_cargo ({T_cargo_C:.2f} °C) < Tank Doygunluk ({t_tank_bp - 273.15:.2f} °C). "
+                        f"Tank basıncında sıvı subcooled olduğundan saf hidrokarbon flaşı %0 olabilir (azot çözünmüşse azot flaşı oluşur)."
+                    )
+                else:
+                    st.warning(
+                        f"**Doymuş/Kızgın Sıvı:** T_cargo ({T_cargo_C:.2f} °C) ≥ Tank Doygunluk ({t_tank_bp - 273.15:.2f} °C). "
+                        f"Tank girişinde genleşmeyle doğrudan termodinamik flaş gazlaşması gerçekleşecektir."
+                    )
+            except Exception as _bp_err:
+                logger.warning(f"Kargo doygunluk sıcaklığı hesaplanamadı: {_bp_err}")
 
-    st.subheader("6. Flaş BOG Debisi Giriş Modu")
     flash_mode = st.radio(
         "Flaş BOG Hesap Modu:",
-        ["İzentalpik Flaş (PH-Flash, EOS)", "Sabit Flaş Oranı (%)", "Manuel Debi Girişi"],
-        index=0, key='in_flash_mode',
+        FLASH_MODE_OPTIONS,
+        index=0,
+        key='in_flash_mode',
         help="İzentalpik flaş: Gemi LNG'sinin tank basıncına genleşmesiyle flaş oranı (NFPA 59A / API 625 uyumlu). "
              "Sabit oran/debi: kullanıcı tanımlı manuel girdi."
     )
     st.caption(
-        "ℹ️ *Flaş, tahliye (set) basıncında değerlendirilir: P_flash = P_set + P_atm_min. Set basıncı flaş için en düşük "
-        "(en az konservatif) varsayımdır; tank işletme basıncı set altında ise flaş oranı daha yüksek olur.*"
+        "Flaş, tahliye (set) basıncında değerlendirilir: P_flash = P_set + P_atm_min. Set basıncı flaş için en düşük "
+        "(en az konservatif) varsayımdır; tank işletme basıncı set altında ise flaş oranı daha yüksek olur."
     )
 
     if flash_mode == "Manuel Debi Girişi":
         flash_manual_mode = True
-        col_wf, col_wfu = st.columns([3, 2])
-        with col_wf:
-            w_flash_input = st.number_input("Manuel Flaş BOG Debisi", value=94200.0, step=1000.0, key='in_w_flash_manual')
-        with col_wfu:
-            w_flash_unit = st.selectbox("Flaş Debi Birimi", list(MASS_FLOW_UNITS.keys()), index=0, key='in_w_flash_unit')
+        w_flash_input, w_flash_unit = _render_unit_number_input(
+            "Manuel Flaş BOG Debisi", 'in_w_flash_manual', 'in_w_flash_unit',
+            list(MASS_FLOW_UNITS.keys()), show_unit_selectors, step=1000.0
+        )
         w_flash_manual_kg_h = convert_mass_flow_to_kg_h(w_flash_input, w_flash_unit)
         manual_flash_pct = 2.0
         is_isenthalpic_mode = False
@@ -604,11 +986,12 @@ with input_tab3:
     elif flash_mode == "Sabit Flaş Oranı (%)":
         flash_manual_mode = False
         w_flash_manual_kg_h = 94200.0
-        manual_flash_pct = st.number_input("Manuel Sabit Flaş Oranı (%)", value=2.0, step=0.1, min_value=0.0, max_value=100.0, key='in_manual_flash_pct')
+        manual_flash_pct = st.number_input("Manuel Sabit Flaş Oranı (%)", value=INPUT_DEFAULTS['in_manual_flash_pct'], step=0.1, min_value=0.0, max_value=100.0, key='in_manual_flash_pct')
         flash_basis_choice = st.radio(
             "Flaş Oranı Bazı:",
-            ["Molar (mol/mol) - fiziksel V/F", "Kütlesel (kg/kg) - doğrudan kütle oranı"],
-            index=0, key='in_flash_basis', horizontal=True,
+            FLASH_BASIS_OPTIONS,
+            index=0,
+            key='in_flash_basis', horizontal=True,
             help="PH-Flaş/VLE sonuçları mol bazlıdır. Molar seçilirse W_flash, M_vapor/M_feed kütle dönüşümüyle hesaplanır. "
                  "Kütlesel seçimi yalnızca girdi gerçekten kütle% ise kullanılmalıdır."
         )
@@ -621,59 +1004,30 @@ with input_tab3:
         is_isenthalpic_mode = True
         flash_basis = 'molar'
 
-    st.subheader("7. Tank Isı Girişi BOG Giriş Modu")
+    st.subheader("7. Tank Isı Girişi BOG Modu")
     bog_mode = st.radio(
         "Tank BOG Hesaplama Yöntemi:",
-        ["Otomatik (BOR %/gün Tank Hacminden)", "Manuel BOG Debisi Girişi"],
-        index=0, key='in_bog_mode',
+        BOG_MODE_OPTIONS,
+        index=0,
+        key='in_bog_mode',
         help="Tank net hacmi (V_n) ve günlük kaynama oranı (% BOR/gün) ile otomatik hesaplama veya manuel BOG debisi."
     )
 
-    if bog_mode == "Otomatik (BOR %/gün Tank Hacminden)":
+    if bog_mode == BOG_MODE_OPTIONS[0]:
         bog_auto_mode = True
-        bor_pct_per_day = st.number_input("Günlük Kaynama Oranı (BOR %/gün)", value=0.10, step=0.01, min_value=0.01, format="%.2f", key='in_bor_pct_per_day', help="Tipik LNG tam dolum tank BOR değeri: %0.05 - %0.15 /gün aralığındadır.")
+        bor_pct_per_day = st.number_input("Günlük Kaynama Oranı (BOR %/gün)", value=INPUT_DEFAULTS['in_bor_pct_per_day'], step=0.01, min_value=0.01, format="%.2f", key='in_bor_pct_per_day', help="Tipik LNG tam dolum tank BOR değeri: %0.05 - %0.15 /gün aralığındadır.")
         bor_calc = calculate_bor_tank_bog(tank_volume_m3=V_n, lng_density_kg_m3=rho_lng, bor_pct_per_day=bor_pct_per_day)
         w_bog_kg_h = bor_calc['w_bog_kg_h']
-        st.info(f"💡 Otomatik Hesaplanan Tank BOG: **{w_bog_kg_h:,.1f} kg/h** (BOR: %{bor_pct_per_day:.2f}/gün)")
+        st.caption(f"Otomatik Hesaplanan Tank BOG: **{w_bog_kg_h:,.1f} kg/h** (BOR: %{bor_pct_per_day:.2f}/gün)")
     else:
         bog_auto_mode = False
         bor_pct_per_day = 0.10
-        col_wbog, col_wbogu = st.columns([3, 2])
-        with col_wbog:
-            w_bog_input = st.number_input("Isı Girişi Tank BOG Debisi", value=1570.0, step=100.0, key='in_w_bog_manual')
-        with col_wbogu:
-            w_bog_unit = st.selectbox("BOG Debi Birimi", list(MASS_FLOW_UNITS.keys()), index=0, key='in_w_bog_unit')
+        w_bog_input, w_bog_unit = _render_unit_number_input(
+            "Isı Girişi Tank BOG Debisi", 'in_w_bog_manual', 'in_w_bog_unit',
+            list(MASS_FLOW_UNITS.keys()), show_unit_selectors, step=100.0
+        )
         w_bog_kg_h = convert_mass_flow_to_kg_h(w_bog_input, w_bog_unit)
 
-# --- INPUT VALIDATION (hard errors stop the calculation, warnings continue) ---
-_validation_errors = []
-if P_atm_min > P_atm_max:
-    _validation_errors.append(f"Min. atmosferik basınç ({P_atm_min:.2f} mbar_a), maksimumdan ({P_atm_max:.2f} mbar_a) büyük olamaz.")
-if total_composition_pct <= 0.0:
-    _validation_errors.append("LNG kompozisyonu toplamı sıfır olamaz; en az bir bileşen giriniz.")
-for _tname, _tval in (("Tank LNG", T_tank_K), ("Tahliye buharı", T_relief_K), ("Kargo LNG", T_cargo_K), ("Yangın", T_fire_K)):
-    if not (60.0 <= _tval <= 400.0):
-        _validation_errors.append(f"{_tname} sıcaklığı ({_tval:.2f} K) fiziksel aralık (60-400 K) dışında.")
-if cargo_comp_dict is not None and sum(cargo_comp_dict.values()) <= 0.0:
-    _validation_errors.append("Kargo LNG kompozisyonu toplamı sıfır olamaz.")
-# Finite / physical-range checks for scalar inputs (guards loaded JSON configs)
-for _nname, _nval, _nmin in (
-    ("Tank hacmi V_n", V_n, 1.0), ("Dolum debisi Q_fill", Q_fill, 1.0),
-    ("P_atm_min", P_atm_min, 100.0), ("P_atm_max", P_atm_max, 100.0),
-    ("P_set", P_set, 1.0), ("P_ship", P_ship_mbar_g, 0.0),
-    ("Sıvı yoğunluğu ρ_LNG", rho_lng, 1.0), ("Tank BOG debisi", w_bog_kg_h, 0.0),
-    ("Islatılmış alan", wetted_area_m2, 1.0), ("Gizli ısı L", latent_heat_kJ_kg, 1.0),
-):
-    if not math.isfinite(_nval):
-        _validation_errors.append(f"{_nname} sonlu (finite) bir sayı olmalıdır.")
-    elif _nval < _nmin:
-        _validation_errors.append(f"{_nname} fiziksel alt sınırın altında ({_nval:g} < {_nmin:g}).")
-if not (0.0 <= P_set_input <= 50000.0):
-    _validation_errors.append("P_set 0-50000 mbar_g aralığı dışında.")
-if _validation_errors:
-    for _err in _validation_errors:
-        st.error(f"❌ **Girdi Doğrulama Hatası:** {_err}")
-    st.stop()
 
 def validate_config_dict(loaded: dict) -> tuple[dict, list[str]]:
     """
@@ -687,7 +1041,7 @@ def validate_config_dict(loaded: dict) -> tuple[dict, list[str]]:
         raise ValueError("config_version tamsayı olmalıdır.")
     warnings = []
     if isinstance(_cfg_ver, int) and _cfg_ver > 2:
-        warnings.append(f"⚠️ Konfigürasyon sürümü ({_cfg_ver}) bu uygulamadan yeni; bilinmeyen alanlar yok sayılacak.")
+        warnings.append(f"Konfigürasyon sürümü ({_cfg_ver}) bu uygulamadan yeni; bilinmeyen alanlar yok sayılacak.")
 
     _UNIT_ALLOWLIST = {
         'in_V_n_unit': list(VOLUME_UNITS.keys()),
@@ -705,13 +1059,27 @@ def validate_config_dict(loaded: dict) -> tuple[dict, list[str]]:
         'in_w_bog_unit': list(MASS_FLOW_UNITS.keys()),
     }
     _MODE_ALLOWLIST = {
-        'in_flash_basis': ["Molar (mol/mol) - fiziksel V/F", "Kütlesel (kg/kg) - doğrudan kütle oranı"],
-        'in_tcargo_mode': ["Otomatik (Azot İçeriği & Doygunluk Esaslı)", "Manuel Sıcaklık Girişi"],
-        'in_flash_mode': ["İzentalpik Flaş (PH-Flash, EOS)", "Sabit Flaş Oranı (%)", "Manuel Debi Girişi", "EOS VLE Flaş Oranı (%V/F)"],
-        'in_bog_mode': ["Otomatik (BOR %/gün Tank Hacminden)", "Manuel Isı Girişi BOG Girişi"],
-        'in_eos_choice': ["Peng-Robinson (PR 1976)", "Soave-Redlich-Kwong (SRK)", "HEOS (GERG-2008 / CoolProp)", "İdeal Gaz Modeli"],
-        'in_valve_type_filter': ["Tümü (Pilot + Konvansiyonel + Körüklü)", "Yalnızca Pilot Kumandalı", "Yalnızca Konvansiyonel", "Yalnızca Dengelenmiş Körüklü"],
-        'in_report_language': ["Türkçe (TR)", "English (EN)"]
+        'in_flash_basis': FLASH_BASIS_OPTIONS,
+        'in_tcargo_mode': TCARGO_MODE_OPTIONS,
+        'in_flash_mode': FLASH_MODE_OPTIONS,
+        'in_bog_mode': BOG_MODE_OPTIONS,
+        'in_eos_choice': EOS_OPTIONS,
+        'in_valve_type_filter': VALVE_TYPE_OPTIONS,
+        'in_filter_mode': FILTER_MODE_OPTIONS,
+        'in_report_language': REPORT_LANG_OPTIONS,
+    }
+    _LEGACY_MODE_MAP = {
+        'in_flash_mode': {"EOS VLE Flaş Oranı (%V/F)": FLASH_MODE_OPTIONS[0]},
+        'in_bog_mode': {"Manuel Isı Girişi BOG Girişi": BOG_MODE_OPTIONS[1]},
+        'in_eos_choice': {
+            "HEOS (GERG-2008 / CoolProp)": EOS_OPTIONS[2],
+            "İdeal Gaz Modeli": EOS_OPTIONS[3],
+        },
+        'in_valve_type_filter': {
+            "Tümü (Pilot + Konvansiyonel + Körüklü)": VALVE_TYPE_OPTIONS[0],
+            "Yalnızca Konvansiyonel": VALVE_TYPE_OPTIONS[2],
+            "Yalnızca Dengelenmiş Körüklü": VALVE_TYPE_OPTIONS[2],
+        },
     }
 
     updates = {}
@@ -723,14 +1091,13 @@ def validate_config_dict(loaded: dict) -> tuple[dict, list[str]]:
                     raise ValueError(f"'{_k}' alanı tipi uyumsuz ({type(_val).__name__}).")
             if isinstance(_val, float) and not math.isfinite(_val):
                 raise ValueError(f"'{_k}' alanı sonlu (finite) bir sayı değil.")
+            if _k in _LEGACY_MODE_MAP and isinstance(_val, str) and _val in _LEGACY_MODE_MAP[_k]:
+                _val = _LEGACY_MODE_MAP[_k][_val]
             if _k in _UNIT_ALLOWLIST and _val not in _UNIT_ALLOWLIST[_k]:
                 raise ValueError(f"'{_k}' için geçersiz birim: '{_val}'. İzin verilenler: {_UNIT_ALLOWLIST[_k]}")
             if _k in _MODE_ALLOWLIST and _val not in _MODE_ALLOWLIST[_k]:
                 raise ValueError(f"'{_k}' için geçersiz mod: '{_val}'.")
             updates[_k] = _val
-
-    if updates.get('in_flash_mode') == "EOS VLE Flaş Oranı (%V/F)":
-        updates['in_flash_mode'] = "İzentalpik Flaş (PH-Flash, EOS)"
 
     if loaded.get('active_components'):
         _valid_comps = [c for c in loaded['active_components'] if c in EOS_COMPONENT_DATA]
@@ -754,36 +1121,79 @@ def validate_config_dict(loaded: dict) -> tuple[dict, list[str]]:
     return updates, warnings
 
 
-# Save/Load Configuration (all input widgets + compositions)
-with st.sidebar.expander("💾 Konfigürasyon Kaydet/Yükle"):
-    col_save, col_load = st.columns(2)
-    with col_save:
-        _cfg = {'config_version': 2}
-        for _k in INPUT_DEFAULTS:
-            _cfg[_k] = st.session_state.get(_k, INPUT_DEFAULTS[_k])
-        _cfg['active_components'] = list(st.session_state.get('active_components', DEFAULT_ACTIVE_COMPS))
-        _cfg['composition'] = {
-            c: st.session_state.get(f"comp_{c}", DEFAULT_VALS.get(c, 0.0))
-            for c in EOS_COMPONENT_DATA.keys()
-        }
-        if cargo_comp_dict is not None:
-            _cfg['cargo_active_components'] = list(st.session_state.get('cargo_comps', []))
-            _cfg['cargo_composition'] = {k: st.session_state.get(f"cargo_{k}", v) for k, v in cargo_comp_dict.items()}
-        st.download_button("📥 Kaydet", data=json.dumps(_cfg, indent=2, ensure_ascii=False), file_name="LNG_config.json", mime="application/json")
-    with col_load:
-        loaded_file = st.file_uploader("📂 Yükle", type="json", label_visibility="collapsed")
-        if loaded_file:
-            try:
-                loaded = json.loads(loaded_file.read().decode())
-                updates, warnings = validate_config_dict(loaded)
-                for w in warnings:
-                    st.warning(w)
-                for k, v in updates.items():
-                    st.session_state[k] = v
-                st.success("✅ Yüklendi.")
-                st.rerun()
-            except Exception as ex:
-                st.error(f"Hata: {ex}")
+# Save/Load Configuration (rendered before validation st.stop so users can recover)
+with st.sidebar.expander("Konfigürasyon Kaydet ve Yükle", expanded=False):
+    for _uw in st.session_state.pop('_upload_warnings', []):
+        st.warning(_uw)
+    _cfg = {'config_version': 2}
+    for _k in INPUT_DEFAULTS:
+        _cfg[_k] = st.session_state.get(_k, INPUT_DEFAULTS[_k])
+    _cfg['active_components'] = list(st.session_state.get('active_components', DEFAULT_ACTIVE_COMPS))
+    _cfg['composition'] = {
+        c: st.session_state.get(f"comp_{c}", DEFAULT_VALS.get(c, 0.0))
+        for c in EOS_COMPONENT_DATA.keys()
+    }
+    if cargo_comp_dict is not None:
+        _cfg['cargo_active_components'] = list(st.session_state.get('cargo_comps', []))
+        _cfg['cargo_composition'] = {k: st.session_state.get(f"cargo_{k}", v) for k, v in cargo_comp_dict.items()}
+    st.download_button(
+        "Konfigürasyonu İndir (JSON)",
+        data=json.dumps(_cfg, indent=2, ensure_ascii=False),
+        file_name="LNG_config.json",
+        mime="application/json",
+        width="stretch",
+    )
+    loaded_file = st.file_uploader("Konfigürasyon Yükle (JSON)", type="json")
+    if loaded_file is not None and st.session_state.get('_last_loaded_file_id') != loaded_file.file_id:
+        try:
+            loaded = json.loads(loaded_file.read().decode("utf-8"))
+            updates, warnings = validate_config_dict(loaded)
+            if warnings:
+                st.session_state['_upload_warnings'] = warnings
+            for k, v in updates.items():
+                st.session_state[k] = v
+                if f"_ui_{k}" in st.session_state:
+                    st.session_state[f"_ui_{k}"] = v
+            st.session_state['_last_loaded_file_id'] = loaded_file.file_id
+            st.rerun()
+        except ValueError as ex:
+            st.error(f"Konfigürasyon doğrulama hatası: {ex}")
+        except Exception:
+            logger.exception("Konfigürasyon dosyası yüklenirken hata oluştu")
+            st.error("JSON konfigürasyon dosyası okunamadı. Dosya formatını ve kodlamasını (UTF-8) kontrol edin.")
+
+
+# --- INPUT VALIDATION (hard errors stop the calculation, warnings continue) ---
+_validation_errors = []
+if P_atm_min > P_atm_max:
+    _validation_errors.append(f"Min. atmosferik basınç ({P_atm_min:.2f} mbar_a), maksimumdan ({P_atm_max:.2f} mbar_a) büyük olamaz.")
+if not selected_comps:
+    _validation_errors.append("Kompozisyon hesabı için en az 1 adet gaz bileşeni seçilmelidir.")
+elif total_composition_pct <= 0.0:
+    _validation_errors.append("LNG kompozisyonu toplamı sıfır olamaz; en az bir bileşen giriniz.")
+for _tname, _tval in (("Tank LNG", T_tank_K), ("Tahliye buharı", T_relief_K), ("Kargo LNG", T_cargo_K), ("Yangın", T_fire_K)):
+    if not (60.0 <= _tval <= 400.0):
+        _validation_errors.append(f"{_tname} sıcaklığı ({_tval:.2f} K) fiziksel aralık (60-400 K) dışında.")
+if cargo_comp_dict is not None and sum(cargo_comp_dict.values()) <= 0.0:
+    _validation_errors.append("Kargo LNG kompozisyonu toplamı sıfır olamaz.")
+# Finite / physical-range checks for scalar inputs (guards loaded JSON configs)
+for _nname, _nval, _nmin in (
+    ("Tank hacmi V_n", V_n, 1.0), ("Dolum debisi Q_fill", Q_fill, 1.0),
+    ("P_atm_min", P_atm_min, 100.0), ("P_atm_max", P_atm_max, 100.0),
+    ("P_set", P_set, 1.0), ("P_ship", P_ship_mbar_g, 0.0),
+    ("Sıvı yoğunluğu ρ_LNG", rho_lng, 1.0), ("Tank BOG debisi", w_bog_kg_h, 0.0),
+    ("Islatılmış alan", wetted_area_m2, 1.0), ("Gizli ısı L", latent_heat_kJ_kg, 1.0),
+):
+    if not math.isfinite(_nval):
+        _validation_errors.append(f"{_nname} sonlu (finite) bir sayı olmalıdır.")
+    elif _nval < _nmin:
+        _validation_errors.append(f"{_nname} fiziksel alt sınırın altında ({_nval:g} < {_nmin:g}).")
+if not (0.0 <= P_set <= 50000.0):
+    _validation_errors.append(f"P_set ({P_set:.1f} mbar_g) izin verilen 0-50000 mbar_g aralığı dışında.")
+if _validation_errors:
+    for _err in _validation_errors:
+        st.error(f"**Girdi Doğrulama Hatası:** {_err}")
+    st.stop()
 
 
 # --- CORE THERMODYNAMIC & RELIEF CALCULATIONS ---
@@ -819,7 +1229,8 @@ def _blend_relieving_vapor(y_tank, t_tank_k, w_tank_kg_h, y_flash, t_flash_k, w_
 
 
 def _solve_max_fill_m3_h(valve, *, n_working, p1_kpa, p2_kpa, t_mix_k, z_sizing, m_sizing, k_sizing,
-                         rho_feed, rho_v_disp, w_bog_kg_h, flash_mass_pct, q_hi_hint):
+                         rho_feed, rho_v_disp, w_bog_kg_h, flash_mass_pct, q_hi_hint,
+                         flash_manual_mode=False, w_flash_manual_kg_h=0.0):
     """
     Bisection solve for the maximum LNG fill rate for which the valve's air capacity
     (at operational relieving conditions) exactly covers the operational relief load.
@@ -835,7 +1246,9 @@ def _solve_max_fill_m3_h(valve, *, n_working, p1_kpa, p2_kpa, t_mix_k, z_sizing,
     def required_air_m3_h(q_fill):
         ld = calculate_relieving_loads(
             q_fill_m3_h=q_fill, rho_lng_kg_m3=rho_feed, rho_v_kg_m3=rho_v_disp,
-            flash_pct=flash_mass_pct, w_bog_kg_h=w_bog_kg_h, flash_basis='mass'
+            flash_pct=flash_mass_pct, w_bog_kg_h=w_bog_kg_h,
+            flash_manual_mode=flash_manual_mode, w_flash_manual_kg_h=w_flash_manual_kg_h,
+            flash_basis='mass',
         )
         return calculate_nfpa59a_air_equivalent(
             ld['w_total_kg_s'], temperature_k=t_mix_k, Z=z_sizing, M_g_mol=m_sizing,
@@ -859,6 +1272,22 @@ def _solve_max_fill_m3_h(valve, *, n_working, p1_kpa, p2_kpa, t_mix_k, z_sizing,
         else:
             hi = mid
     return 0.5 * (lo + hi)
+
+
+@st.cache_data(show_spinner=False)
+def _cached_solve_max_fill(capacity_air_m3_h, *, n_working, p1_kpa, p2_kpa, t_mix_k, z_sizing,
+                           m_sizing, k_sizing, rho_feed, rho_v_disp, w_bog_kg_h,
+                           flash_mass_pct, q_hi_hint,
+                           flash_manual_mode=False, w_flash_manual_kg_h=0.0):
+    """Cached wrapper for _solve_max_fill_m3_h keyed on scalar valve air capacity."""
+    return _solve_max_fill_m3_h(
+        {'air_capacity_m3_h': capacity_air_m3_h},
+        n_working=n_working, p1_kpa=p1_kpa, p2_kpa=p2_kpa, t_mix_k=t_mix_k,
+        z_sizing=z_sizing, m_sizing=m_sizing, k_sizing=k_sizing,
+        rho_feed=rho_feed, rho_v_disp=rho_v_disp, w_bog_kg_h=w_bog_kg_h,
+        flash_mass_pct=flash_mass_pct, q_hi_hint=q_hi_hint,
+        flash_manual_mode=flash_manual_mode, w_flash_manual_kg_h=w_flash_manual_kg_h,
+    )
 
 
 def _compute_all_results(
@@ -1014,13 +1443,13 @@ def _compute_all_results(
     gov_decision = compute_governing_decision(subcrit['A_o_mm2'], fire_subcrit['A_o_mm2'])
     governing_is_fire = gov_decision['governing'] == 'fire'
     if governing_is_fire:
-        governing_scenario = "🔥 Yangin Senaryosu (Fire Case)"
+        governing_scenario = "Yangın Senaryosu (Fire Case)"
         governing_w_total_kg_h = fire_res['w_fire_kg_h']
         governing_q_a_total = fire_q_a_total
         governing_A_o_mm2 = fire_subcrit['A_o_mm2']
         governing_matrix = fire_matrix
     else:
-        governing_scenario = "⚙️ Operasyonel Senaryo (Dolum + Flas + BOG)"
+        governing_scenario = "Operasyonel Senaryo (Dolum + Flaş + BOG)"
         governing_w_total_kg_h = loads['w_total_kg_h']
         governing_q_a_total = q_a_total
         governing_A_o_mm2 = subcrit['A_o_mm2']
@@ -1034,6 +1463,16 @@ def _compute_all_results(
         show_all_above_90=True,
         valve_type=valve_type_filter_val
     )
+
+    valve_meta_map = {
+        f"{v['manufacturer']} {v['series']} ({v['dn_size']})": {
+            'manufacturer': v['manufacturer'],
+            'series': v['series'],
+            'dn_size': v['dn_size'],
+            'standards': ", ".join(v.get('standards', [])),
+        }
+        for v in load_psv_database()
+    }
 
     return {
         'P1_kPa_a': P1_kPa_a, 'P2_kPa_a': P2_kPa_a, 'P1_mbar_a': P1_mbar_a,
@@ -1062,19 +1501,135 @@ def _compute_all_results(
         'governing_matrix': governing_matrix, 'governing_is_fire': governing_is_fire,
         'governing_margin_pct': gov_decision['margin_pct'],
         'governing_borderline': gov_decision['borderline'],
-        'matched_valves': matched_valves, 'eos_code': eos_code_val,
-        'isenthalpic_res': isenthalpic_res,
+        'matched_valves': matched_valves, 'valve_meta_map': valve_meta_map,
+        'eos_code': eos_code_val, 'isenthalpic_res': isenthalpic_res,
         'valve_type_filter': valve_type_filter_val
     }
 
 
-try:
-    # Apply Streamlit caching when running inside Streamlit, otherwise call directly
-    try:
-        compute_all_results = st.cache_data(show_spinner="Hesaplanıyor...")(_compute_all_results)
-    except Exception:
-        compute_all_results = _compute_all_results
+@st.cache_data(show_spinner=False)
+def _compute_patm_area_curve(
+    p_atm_min, p_atm_max, p_set, overpressure_pct,
+    w_valve_kg_h, t_mix_K, m_sizing, z_sizing, k_sizing
+):
+    """Cached atmospheric pressure vs. required orifice area sensitivity curve."""
+    p_lo = max(100.0, min(p_atm_min, p_atm_max) - 50.0)
+    p_hi = max(p_atm_min, p_atm_max) + 50.0
+    p_range = np.linspace(p_lo, p_hi, 25)
+    area_list = []
+    for p in p_range:
+        p1_kpa = (p_set + (p_set * overpressure_pct / 100.0) + p) / 10.0
+        p2_kpa = p / 10.0
+        res_sub = calculate_api520_subcritical_orifice_area(
+            w_valve_kg_h=w_valve_kg_h,
+            P1_kPa_a=p1_kpa,
+            P2_kPa_a=p2_kpa,
+            temperature_k=t_mix_K,
+            M_g_mol=m_sizing,
+            Z=z_sizing,
+            k=k_sizing
+        )
+        area_list.append(res_sub['A_o_mm2'])
+    return p_range.tolist(), area_list
 
+
+@st.cache_data(show_spinner=False)
+def _compute_fill_coverage_curves(
+    q_fill, chart_valves_tuple, chart_p1, p2_kpa,
+    rho_feed, rho_v_disp, flash_mass_pct, w_bog_kg_h,
+    t_mix_K, z_sizing, m_sizing, k_sizing, n_working,
+    flash_manual_mode=False, w_flash_manual_kg_h=0.0,
+):
+    """Cached fill rate vs. valve capacity coverage curves for top 3 candidate valves."""
+    q_lo = max(1.0, q_fill * 0.4)
+    q_hi = max(q_lo * 1.1, q_fill * 1.8)
+    q_range = np.linspace(q_lo, q_hi, 25)
+    series_list = []
+    for size_name, area_mm2, kd_val in chart_valves_tuple:
+        cap = calculate_valve_capacity(area_mm2, chart_p1, p2_kpa, K_d=kd_val)
+        covs = []
+        for q in q_range:
+            ld = calculate_relieving_loads(
+                q_fill_m3_h=q, rho_lng_kg_m3=rho_feed, rho_v_kg_m3=rho_v_disp,
+                flash_pct=flash_mass_pct, w_bog_kg_h=w_bog_kg_h,
+                flash_manual_mode=flash_manual_mode, w_flash_manual_kg_h=w_flash_manual_kg_h,
+                flash_basis='mass',
+            )
+            qa = calculate_nfpa59a_air_equivalent(
+                ld['w_total_kg_s'], temperature_k=t_mix_K, Z=z_sizing, M_g_mol=m_sizing,
+                k=k_sizing, K_d=0.85, P1_kPa_a=chart_p1, P2_kPa_a=p2_kpa
+            ) / n_working
+            covs.append((cap / max(1.0, qa)) * 100.0)
+        label = f"{size_name.split(' (')[0]} ({area_mm2:.0f} mm²)"
+        series_list.append((label, covs))
+    return q_range.tolist(), series_list
+
+
+@st.cache_data(show_spinner=False)
+def _generate_cached_html_report(
+    inputs_json: str, thermo_json: str, sizing_json: str,
+    matrix_json: str, matched_json: str, language: str, app_version: str
+) -> str:
+    """Cached wrapper around generate_html_report to avoid regenerating on unrelated UI reruns."""
+    return generate_html_report(
+        inputs=json.loads(inputs_json),
+        thermo_results=json.loads(thermo_json),
+        sizing_results=json.loads(sizing_json),
+        matrix_results=json.loads(matrix_json),
+        matched_valves=json.loads(matched_json),
+        language=language,
+        app_version=app_version,
+    )
+
+
+def _build_valve_table_df(raw_matrix: list, valve_meta_map: dict, filter_mode_str: str, recommended_name: str | None = None) -> tuple[pd.DataFrame, tuple[str, str] | None]:
+    """Filters, enriches with catalog metadata, and formats a valve matrix DataFrame."""
+    df = pd.DataFrame(raw_matrix).sort_values(by='orifice_area_mm2', ascending=True)
+    if filter_mode_str == FILTER_MODE_OPTIONS[1]:
+        filtered = df[(df['coverage_pct'] >= 100.0) & (df['coverage_pct'] <= 200.0)]
+    else:
+        filtered = df[(df['coverage_pct'] >= 90.0) & (df['coverage_pct'] <= 200.0)]
+
+    fallback_msg = None
+    if filtered.empty and not df.empty:
+        if df['coverage_pct'].min() > 200.0:
+            fallback_msg = ("info", "Girilen tahliye debisi çok düşük olduğundan tüm modeller %200 kapasite sınırının üzerindedir. En küçük mevcut modeller referans olarak listelenmiştir.")
+            filtered = df.head(3)
+        elif df['coverage_pct'].max() < 90.0:
+            fallback_msg = ("warning", "Girilen tahliye debisi çok yüksek olduğundan mevcut vanalar tek başına %90 kapasiteye ulaşamamaktadır. Vana adedini (N) artırınız.")
+            filtered = df.tail(3)
+
+    enriched = filtered.copy()
+    enriched['manufacturer'] = enriched['size_name'].map(lambda s: valve_meta_map.get(s, {}).get('manufacturer', '-'))
+    enriched['series'] = enriched['size_name'].map(lambda s: valve_meta_map.get(s, {}).get('series', '-'))
+    enriched['dn_size'] = enriched['size_name'].map(lambda s: valve_meta_map.get(s, {}).get('dn_size', '-'))
+    enriched['standards'] = enriched['size_name'].map(lambda s: valve_meta_map.get(s, {}).get('standards', '-'))
+    enriched['valve_category'] = enriched['valve_category'].map({'pilot': 'Pilot', 'spring': 'Yaylı'}).fillna('-')
+    if recommended_name:
+        enriched['size_name'] = enriched['size_name'].map(
+            lambda s: f"★ Önerilen · {s}" if s == recommended_name else s
+        )
+
+    display_df = enriched[[
+        'size_name', 'valve_category', 'orifice_area_mm2', 'coverage_pct',
+        'utilization_pct', 'status', 'discharge_coeff_kd', 'air_capacity_m3_h',
+        'manufacturer', 'series', 'dn_size', 'standards'
+    ]].copy()
+    display_df.columns = [
+        'Vana Modeli', 'Tip', 'Orifis Alanı (mm²)', 'Kapasite Oranı (%)',
+        'Kullanım (%)', 'Teknik Değerlendirme', 'Kd (Katalog)', 'Hava Kapasitesi (m³/h)',
+        'Üretici Marka', 'Seri', 'Anma Çapı', 'Standartlar'
+    ]
+    return display_df, fallback_msg
+
+
+compute_all_results = st.cache_data(show_spinner="Hesaplanıyor...")(_compute_all_results)
+
+matrix = []
+governing_matrix = []
+_calc_failed = False
+
+try:
     results = compute_all_results(
         p_set_mbar=P_set, overpressure_pct=Overpressure_pct,
         p_atm_min_mbar=P_atm_min, p_atm_max_mbar=P_atm_max,
@@ -1134,6 +1689,7 @@ try:
     governing_margin_pct = results.get('governing_margin_pct')
     governing_borderline = results.get('governing_borderline', False)
     matched_valves = results['matched_valves']
+    valve_meta_map = results.get('valve_meta_map', {})
     isenthalpic_res = results.get('isenthalpic_res', None)
     t_mix_K = results.get('t_mix_K', T_relief_K)
     rho_v_disp = results.get('rho_v_disp', rho_v)
@@ -1181,7 +1737,7 @@ try:
         'scope_statement': SCOPE_STATEMENT,
         'valve_type_filter': valve_type_code,
         'valve_type_filter_label': valve_type_choice,
-        'max_fill_m3_h': None,  # filled after the recommendation block below
+        'max_fill_m3_h': None,
     }
 
     report_thermo = {
@@ -1211,523 +1767,30 @@ try:
         'isenthalpic_res': isenthalpic_res,
         'operational_matrix': matrix,
         'flash_basis': loads.get('flash_basis', flash_basis),
+        'P1_kPa_a': P1_kPa_a,
+        'governing_is_fire': governing_is_fire,
     }
 
-except Exception as e:
-    st.error(f"❌ **Termodinamik veya Hidrolik Hesaplama Hatası**: {str(e)}")
+except Exception:
     logger.exception("Error in core calculation pipeline")
+    st.error("**Termodinamik veya Hidrolik Hesaplama Hatası:** Girdi parametrelerini (basınç, sıcaklık, kompozisyon ve vana veritabanı) kontrol edip tekrar deneyin.")
+    _calc_failed = True
     st.stop()
 
-if Overpressure_pct == 0.0:
-    st.info("ℹ️ **Aşırı Basınç Bilgisi**: Overpressure **%0.0** seçilmiştir. Emniyet vanası set basıncında (Relieving Pressure = Set Pressure + Patm) tam açılma kapasitesiyle değerlendirilmektedir.")
-
-# P_atm_max design pressure check
-P1_max_kPa_a = (P_set + P_set * (Overpressure_pct / 100.0) + P_atm_max) / 10.0
-P_design_mbar_g = P_set + P_atm_max - 1013.25
-col_dp1, col_dp2 = st.columns(2)
-with col_dp1:
-    st.info(f"""
-    ℹ️ **Max. Atmosferik Basınç Tasarım Kontrolü**:
-    - Max. Relieving Pressure (P1_max): **{P1_max_kPa_a:.2f} kPa_a**
-    - Tank Tasarım Basıncı (P_set + P_atm_max): **{P_design_mbar_g:.1f} mbar_g** (P_atm_max = {P_atm_max:.2f} mbar_a bazında)
-    """)
-with col_dp2:
-    st.info(f"""
-    ℹ️ **Boyutlandırma Bazı (Minimum Atmosferik)**:
-    - P1 (Kritik Boyutlandırma): **{P1_kPa_a:.2f} kPa_a** (P_atm_min = {P_atm_min:.2f} mbar_a)
-    - En düşük gaz yoğunluğu → en büyük orifis alanı ihtiyacı (konservatif yaklaşım)
-    """)
-
-# --- MAIN DASHBOARD DISPLAY ---
-
-# Prominent Total Composition Validation Alert Box
-if abs(total_composition_pct - 100.0) >= 0.01:
-    diff_pct = 100.0 - total_composition_pct
-    st.warning(f"""
-    ⚠️ **LNG Kompozisyon Uyarısı**: Girilen gaz bileşenlerinin mol toplamı **%{total_composition_pct:.2f}** seviyesindedir (Fark: **%{diff_pct:+.2f}**).
-    Hesaplamalar otomatik %100'e normalize edilen kesirlerle yürütülmüştür. İsterseniz sol paneldeki **"⚡ Kompozisyonu Otomatik %100'e Eşitle"** butonuna basabilirsiniz.
-    """)
-else:
-    st.success("✅ **LNG Kompozisyon Doğrulaması**: Girilen gaz bileşenlerinin mol toplamı tam olarak **%100.00**'dir.")
-
-# Metrics Row (6 key thermodynamic metrics including Z_gas and dynamic k_mix(T,P))
-m_col1, m_col2, m_col3, m_col4, m_col5, m_col6 = st.columns(6)
-
-with m_col1:
-    st.markdown(f"""
-    <div class="metric-card">
-        <div class="metric-value">{rho_lng:.1f} kg/m³</div>
-        <div class="metric-label">Sıvı LNG Yoğunluğu (ρ_LNG @ {T_tank_input:.1f} {T_tank_unit})</div>
-    </div>
-    """, unsafe_allow_html=True)
-
-with m_col2:
-    st.markdown(f"""
-    <div class="metric-card">
-        <div class="metric-value">{M_vapor:.2f} g/mol</div>
-        <div class="metric-label">Buhar Faz Mol Kütlesi (M_vapor)</div>
-    </div>
-    """, unsafe_allow_html=True)
-
-with m_col3:
-    st.markdown(f"""
-    <div class="metric-card">
-        <div class="metric-value">{Z_factor:.4f}</div>
-        <div class="metric-label">Gaz Z Faktörü ({vle_res['eos_used']})</div>
-    </div>
-    """, unsafe_allow_html=True)
-
-with m_col4:
-    st.markdown(f"""
-    <div class="metric-card">
-        <div class="metric-value">{k_factor:.3f}</div>
-        <div class="metric-label">Dinamik k = Cp/Cv ({T_relief_input:.1f} {T_relief_unit})</div>
-    </div>
-    """, unsafe_allow_html=True)
-
-with m_col5:
-    if isenthalpic_res is not None:
-        fp = isenthalpic_res['flash_pct']
-        if fp < 0.01:
-            flash_value = f"%{fp:.4f}"
-        elif fp < 1.0:
-            flash_value = f"%{fp:.3f}"
-        else:
-            flash_value = f"%{fp:.2f}"
-        if isenthalpic_res['converged']:
-            flash_tooltip = f"T_flash={isenthalpic_res['T_flash_K']:.2f}K"
-            if fp <= 0.001:
-                flash_tooltip += " • Subcooled (flaş yok)"
-        else:
-            flash_tooltip = "⚠️ Yakınsama uyarısı"
-    else:
-        flash_value = f"%{vle_res['flash_pct']:.2f}"
-        flash_tooltip = ""
-    flash_label = "Dolum Flaş Oranı (VF)"
-    st.markdown(f"""
-    <div class="metric-card">
-        <div class="metric-value">{flash_value}</div>
-        <div class="metric-label">{flash_label}</div>
-        <div class="metric-value" style="font-size:10px;color:#94a3b8">{flash_tooltip}</div>
-    </div>
-    """, unsafe_allow_html=True)
-
-with m_col6:
-    st.markdown(f"""
-    <div class="metric-card">
-        <div class="metric-value">{loads['w_total_kg_h']:,.0f} kg/h</div>
-        <div class="metric-label">Toplam Tahliye Debisi (W_total)</div>
-    </div>
-    """, unsafe_allow_html=True)
-
-# Main Section 1: Dynamic Orifice Matrix
-st.header("1. Standart Orifis Alanı Karşılaştırma Matrisi")
-_valve_type_label = {'pilot': "Yalnızca Pilot Kumandalı", 'spring': "Yalnızca Yaylı", 'all': "Tümü (Pilot + Yaylı)"}[valve_type_code]
-st.caption(f"Min. Sahadaki Atmosferik Basınç ({P_atm_min:.2f} mbar_a), Relieving Pressure ({P1_mbar_a:.2f} mbar_a) ve Vana Tipi Filtresi: **{_valve_type_label}**")
-
-filter_mode = st.radio(
-    "Vana Görünüm Filtresi:",
-    ["Tüm Uygun Vanaları Göster (%90 - %200 Kapasite)", "Yalnızca Uyumlu Vanaları Göster (%100 - %200 Kapasite)"],
-    index=0,
-    horizontal=True, key='in_filter_mode',
-    help="Kriyojenik emniyet prensipleri ve API 520 Part II uyarınca, %90 altı yetersiz, %200 üzeri ise aşırı boyutlandırılmış (chattering / flutter riski) vanalar filtrelenir."
-)
-
-if not vle_res.get('converged', True):
-    st.warning(f"⚠️ **VLE Flaş Yakınsama Uyarısı**: Faz dengesi {vle_res.get('iterations', '?')} iterasyonda tam yakınsamadı; Z/k/ρ_v sonuçları yaklaşık değerdir.")
-if vle_res.get('phase_split_model') == 'wilson_initial' and eos_code in ('HEOS', 'IDEAL'):
-    st.info(
-        f"ℹ️ **Faz Ayrımı Modeli:** {vle_res.get('eos_used', eos_code)} seçili; ancak iki fazlı faz ayrımı "
-        f"şu an Wilson K-değerleriyle başlatılmakta, özellikler (Z, k, ρ_v, M) seçilen EOS ile hesaplanmaktadır. "
-        f"Rapor bu durumu 'phase_split_model' alanında kaydeder."
-    )
-
-if not matrix:
+# Guard empty valve database before building decision strip & tabs
+if not _calc_failed and (not matrix or not governing_matrix):
     _filter_label = {'pilot': "Yalnızca Pilot Kumandalı", 'spring': "Yalnızca Yaylı", 'all': "Tümü"}[valve_type_code]
     st.error(
-        f"❌ **Değerlendirilecek vana bulunamadı.** `psv_database.json` yüklenemedi/boş olabilir ya da "
+        f"**Değerlendirilecek vana bulunamadı.** `psv_database.json` yüklenemedi/boş olabilir ya da "
         f"seçilen vana tipi filtresinde ({_filter_label}) uygun kayıt yoktur."
     )
     st.stop()
 
-matrix_df = pd.DataFrame(matrix)
-# Sort by orifice area ascending: smallest valve first
-matrix_df = matrix_df.sort_values(by='orifice_area_mm2', ascending=True)
-
-if filter_mode == "Yalnızca Uyumlu Vanaları Göster (%100 - %200 Kapasite)":
-    filtered_matrix_df = matrix_df[(matrix_df['coverage_pct'] >= 100.0) & (matrix_df['coverage_pct'] <= 200.0)]
-else:
-    filtered_matrix_df = matrix_df[(matrix_df['coverage_pct'] >= 90.0) & (matrix_df['coverage_pct'] <= 200.0)]
-
-# Fallback for extreme cases (very low or very high flow)
-if filtered_matrix_df.empty and not matrix_df.empty:
-    if matrix_df['coverage_pct'].min() > 200.0:
-        st.info("ℹ️ Girilen tahliye debisi çok düşük olduğundan tüm vana modelleri %200 kapasite sınırının üzerindedir. En küçük mevcut modeller referans olarak listelenmiştir:")
-        filtered_matrix_df = matrix_df.head(3)
-    elif matrix_df['coverage_pct'].max() < 90.0:
-        st.warning("⚠️ Girilen tahliye debisi çok yüksek olduğundan mevcut vanalar tek başına %90 kapasiteye ulaşamamaktadır. Lütfen vana adedini (N_working) artırınız:")
-        filtered_matrix_df = matrix_df.tail(3)
-
-# Always highlight the smallest valve with coverage >= 100% (within <= 200% preferred)
-_eligible = matrix_df[(matrix_df['coverage_pct'] >= 100.0) & (matrix_df['coverage_pct'] <= 200.0)].sort_values('orifice_area_mm2')
-if not _eligible.empty:
-    _best_size = _eligible.iloc[0]['size_name']
-    _best_area = _eligible.iloc[0]['orifice_area_mm2']
-    st.success(f"✅ En küçük uygun vana: **{_best_size}** ({_best_area:,.0f} mm², %{_eligible.iloc[0]['coverage_pct']:.1f} kapasite)")
-else:
-    _any_eligible = matrix_df[matrix_df['coverage_pct'] >= 100.0].sort_values('orifice_area_mm2')
-    if not _any_eligible.empty:
-        _best_size = _any_eligible.iloc[0]['size_name']
-        _best_area = _any_eligible.iloc[0]['orifice_area_mm2']
-        st.info(f"ℹ️ En küçük vana: **{_best_size}** ({_best_area:,.0f} mm², %{_any_eligible.iloc[0]['coverage_pct']:.1f} kapasite)")
-    else:
-        st.warning("⚠️ Kapasite ≥ %100 şartını sağlayan vana bulunamadı.")
-
-matrix_df_display = filtered_matrix_df[['size_name', 'valve_category', 'orifice_area_mm2', 'discharge_coeff_kd', 'air_capacity_m3_h', 'coverage_pct', 'utilization_pct', 'status']].copy()
-matrix_df_display['valve_category'] = matrix_df_display['valve_category'].map({'pilot': 'Pilot', 'spring': 'Yaylı'})
-matrix_df_display.columns = ['Vana Anma Ölçüsü & Markası', 'Tip', 'Efektif Orifis Alanı (mm²)', 'Kd (katalog/sertifikalı)', 'Hava Tahliye Kapasitesi (m³/h)', 'Kapasite Karşılama Oranı (%)', 'Kapasite Kullanımı (%)', 'Teknik Değerlendirme']
-
-st.dataframe(
-    matrix_df_display.style.format({
-        'Efektif Orifis Alanı (mm²)': '{:,.0f}',
-        'Kd (katalog/sertifikalı)': '{:.3f}',
-        'Hava Tahliye Kapasitesi (m³/h)': '{:,.0f}',
-        'Kapasite Karşılama Oranı (%)': '%{:.1f}',
-        'Kapasite Kullanımı (%)': '%{:.1f}'
-    })
-)
-
-# Governing Scenario Valve Matrix (conditional fire display)
-if governing_is_fire:
-    st.subheader("🔥 Yangın Senaryosu — Hüküm Süren Vana Matrisi")
-    st.caption(f"Yangın Tahliye Sıcaklığı: {T_fire_input:.1f} {T_fire_unit} | Q_fire = {fire_res['q_fire_kW']:,.1f} kW | W_fire = {fire_res['w_fire_kg_h']:,.1f} kg/h | Gerekli alan referansı Kd = 0.85 | Vana kapasiteleri katalog Kd ile")
-
-    gov_df = pd.DataFrame(governing_matrix)
-    gov_df = gov_df.sort_values(by='orifice_area_mm2', ascending=True)
-
-    if filter_mode == "Yalnızca Uyumlu Vanaları Göster (%100 - %200 Kapasite)":
-        filtered_gov_df = gov_df[(gov_df['coverage_pct'] >= 100.0) & (gov_df['coverage_pct'] <= 200.0)]
-    else:
-        filtered_gov_df = gov_df[(gov_df['coverage_pct'] >= 90.0) & (gov_df['coverage_pct'] <= 200.0)]
-
-    if filtered_gov_df.empty and not gov_df.empty:
-        if gov_df['coverage_pct'].min() > 200.0:
-            filtered_gov_df = gov_df.head(3)
-        elif gov_df['coverage_pct'].max() < 90.0:
-            filtered_gov_df = gov_df.tail(3)
-
-    gov_df_display = filtered_gov_df[['size_name', 'valve_category', 'orifice_area_mm2', 'discharge_coeff_kd', 'air_capacity_m3_h', 'coverage_pct', 'utilization_pct', 'status']].copy()
-    gov_df_display['valve_category'] = gov_df_display['valve_category'].map({'pilot': 'Pilot', 'spring': 'Yaylı'})
-    gov_df_display.columns = ['Vana Anma Ölçüsü & Markası', 'Tip', 'Efektif Orifis Alanı (mm²)', 'Kd (katalog/sertifikalı)', 'Hava Tahliye Kapasitesi (m³/h)', 'Kapasite Karşılama Oranı (%)', 'Kapasite Kullanımı (%)', 'Teknik Değerlendirme']
-
-    st.dataframe(
-        gov_df_display.style.format({
-            'Efektif Orifis Alanı (mm²)': '{:,.0f}',
-            'Kd (katalog/sertifikalı)': '{:.3f}',
-            'Hava Tahliye Kapasitesi (m³/h)': '{:,.0f}',
-            'Kapasite Karşılama Oranı (%)': '%{:.1f}',
-            'Kapasite Kullanımı (%)': '%{:.1f}'
-        })
-    )
-else:
-    st.caption("ℹ️ Operasyonel senaryo hüküm sürmektedir — yangın senaryosu ilave kapasite gerektirmemektedir.")
-
-# Main Section 1.5: Detailed Engineering Formulas & Parameter Values
-st.header("1.5. Detaylı Mühendislik Formülleri, Sayısal Parametre Değerleri ve Yangın Senaryosu")
-st.caption("Aşağıdaki sekmelerde hesaplamalarda kullanılan matematiksel formüller ve sayısal parametre girdileri detaylandırılmıştır:")
-
-exp1, exp2, exp3, exp4 = st.tabs([
-    "📐 1. Toplam Tahliye Debisi & Alt Debiler",
-    "💨 2. NFPA 59A Eşdeğer Hava Debisi (Q_a)",
-    "🔥 3. API 520 Subcritical Orifis Alanı (A_o)",
-    "🚒 4. Yangın Senaryosu (Fire Case) Analizi"
-])
-
-with exp1:
-    if loads.get('flash_basis') == 'molar':
-        _wf_formula = (
-            f"W_flash = Q_fill × ρ_feed × β_molar × (M_vapor/M_feed) = "
-            f"{Q_fill:,.0f} × {rho_feed:.1f} × {effective_flash_pct / 100.0:.4f} × "
-            f"({M_vapor_flash:.2f}/{M_feed:.2f}) = **{loads['w_flash_kg_h']:,.1f} kg/h**"
-        )
-        _wf_note = "Molar V/F, kütle dengesinden kütle debisine dönüştürülmüştür."
-    else:
-        _wf_formula = (
-            f"W_flash = Q_fill × ρ_feed × (Kütle %) = {Q_fill:,.0f} × {rho_feed:.1f} × "
-            f"{effective_flash_pct / 100.0:.4f} = **{loads['w_flash_kg_h']:,.1f} kg/h**"
-        )
-        _wf_note = "Kullanıcı tarafından kütlesel oran olarak girilmiştir."
-    st.markdown(f"""
-    #### 📐 Toplam Tahliye Debisi Formülleri (W_total)
-    - **Sıvı Yerdeğiştirme Debisi (W_disp)**:
-      W_disp = Q_fill × ρ_v(P1) = {Q_fill:,.0f} m³/h × {rho_v_disp:.3f} kg/m³ = **{loads['w_disp_kg_h']:,.1f} kg/h**
-      *ρ_v tank buharı bileşimi ve P1 relieving basıncında hesaplanmıştır.*
-    - **Flaş BOG Debisi (W_flash)** ({'Molar baz' if loads.get('flash_basis') == 'molar' else 'Kütlesel baz'}):
-      {_wf_formula}
-      *{_wf_note} Besleme yoğunluğu ρ_feed = {rho_feed:.1f} kg/m³ (T_cargo koşulu, {'kargo' if cargo_comp_dict else 'tank'} kompozisyonu).*
-    - **Isı Girişi Tank BOG Debisi (W_bog)**:
-      {f"W_bog = V_n × ρ_LNG × (BOR / 2400) = {V_n:,.0f} × {rho_lng:.1f} × ({bor_pct_per_day:.2f} / 2400) = **{w_bog_kg_h:,.1f} kg/h**" if bog_auto_mode else f"W_bog = **{w_bog_kg_h:,.1f} kg/h** (Manuel Giriş)"}
-    - **Toplam Kütlesel Operasyonel Tahliye Debisi (W_total)**:
-      W_total = W_disp + W_flash + W_bog = **{loads['w_total_kg_h']:,.1f} kg/h** ({loads['w_total_kg_s'] * 1000.0:.2f} g/s)
-    """)
-    if isenthalpic_res is not None:
-        y_n2_val = isenthalpic_res.get('y_vapor', {}).get('N2', 0.0) * 100.0 if isinstance(isenthalpic_res.get('y_vapor'), dict) else 0.0
-        z_n2_val = (cargo_comp_dict if (cargo_diff and cargo_comp_dict) else comp_dict).get('N2', 0.0)
-        n2_row = f"\n        | Azot Zenginleşmesi (Buhar / Sıvı) | **{y_n2_val / max(0.001, z_n2_val):.1f}x** (%{z_n2_val:.2f} → %{y_n2_val:.2f}) | mol/mol |" if z_n2_val > 0.01 else ""
-        _bound_note = "Evet (tek faz sınırı)" if isenthalpic_res.get('search_bound_hit') else "Hayır"
-        st.info(f"""
-        #### 🔬 İzentalpik Flaş (PH-Flash) Detayı
-
-        | Parametre | Değer | Birim |
-        | :--- | :---: | :---: |
-        | Kargo Giriş Sıcaklığı (T_cargo) | **{T_cargo_K:.2f}** ({T_cargo_K - 273.15:.2f} °C) | K |
-        | Genleşme Flaş Sıcaklığı (T_flash) | **{isenthalpic_res['T_flash_K']:.2f}** ({isenthalpic_res['T_flash_K'] - 273.15:.2f} °C) | K |
-        | Besleme Entalpisi (h_feed) | **{isenthalpic_res['h_feed_J_mol']:.1f}** | J/mol |
-        | Buhar Oranı (VF / Flaş %) | **%{isenthalpic_res['flash_pct']:.3f}** | mol/mol |
-        | İstenen EOS | {isenthalpic_res['eos_used']} | - |
-        | Entalpi Modeli (gerçek) | {enthalpy_model} | - |
-        | Arama Sınırına Dayandı | {_bound_note} | - |
-        | Çözüm Yakınsadı | **{'Evet' if isenthalpic_res['converged'] else 'Hayır'}** | - |{n2_row}
-        """)
-
-with exp2:
-    st.markdown(f"""
-    #### 💨 NFPA 59A Madde 8.4.10.7.4.2 Eşdeğer Hava Debisi (Q_a)
-    Q_a, proses gazı debisinin API 520 Part I ile aynı şartlarda gerektirdiği efektif orifis alanının,
-    standart şartlardaki (15 °C, 1.01325 bar_a) hava kapasitesidir:
-    `A_o,gas = (17.9 × W) / (F2 × Kd × √(P1 × ΔP)) × √(T × Z / M)`
-    `Q_a = API 520 hava kapasitesi(A_o,gas, P1, P2)`
-
-    | Parametre Tanımı | Sembol | Sayısal Değer | Birim |
-    | :--- | :---: | :---: | :---: |
-    | Toplam Kütlesel Tahliye Debisi | W_total | **{loads['w_total_kg_s']:.3f}** | kg/s |
-    | Boyutlandırma Karışım Sıcaklığı | T_mix | **{t_mix_K:.2f}** | K |
-    | Gaz Sıkıştırılabilirlik Faktörü ({sizing_eos_name}) | Z | **{Z_sizing:.4f}** | - |
-    | Buhar Faz Mol Kütlesi (karışım) | M | **{M_sizing:.2f}** | g/mol |
-    | **NFPA 59A Toplam Eşdeğer Hava Debisi** | **Q_a** | **{q_a_total:,.1f}** | **m³/h Hava** |
-    | **Vana Başına Düşen Hava Debisi ({N_working} Çalışan)** | **Q_a,per_valve** | **{q_a_per_valve:,.1f}** | **m³/h Hava/Vana** |
-    """)
-    if cargo_vapor_blend_used:
-        st.info(
-            f"🧪 **Karma Buhar Özellikleri:** Taşma+BOG buharı (tank, M={M_vapor:.2f}) ile flaş buharı "
-            f"(kargo, M={M_vapor_flash:.2f}) mol akışına göre karıştırılmış; Z, k ve M bu karışım kompozisyonu ile "
-            f"(T={t_mix_K:.2f} K, P1={P1_kPa_a:.2f} kPa_a) yeniden hesaplanmıştır: "
-            f"**M={M_sizing:.2f} g/mol, Z={Z_sizing:.4f}, k={k_sizing:.4f}**."
-        )
-
-with exp3:
-    _r = subcrit['pressure_ratio']
-    _rc = subcrit['r_c']
-    if subcrit['is_subcritical']:
-        _regime = f"Subcritical Akış (r = {_r:.4f} > r_c = {_rc:.4f})"
-        _ao_formula = "A_o = (17.9 × W_valve) / (F2 × Kd × Kc × √(P1 × ΔP)) × √(T × Z / M)"
-        _flow_row = f"| Subcritical Akış Katsayısı (F2) | F2 | **{subcrit['F2']:.4f}** | API 520 Subcritical terimi (**kullanıldı**) |"
-    else:
-        _regime = f"Kritik Akış (r = {_r:.4f} ≤ r_c = {_rc:.4f})"
-        _ao_formula = "A_o = (W_valve / (C_crit × Kd × Kb × Kc × P1)) × √(T × Z / M)"
-        _flow_row = f"| Kritik Akış Katsayısı | C_crit | **{subcrit['C_crit']:.5f}** | API 520 Critical terimi (**kullanıldı**; F2 = 1.0) |"
-    st.markdown(f"""
-    #### 🔥 API 520 Part I Gerekli Orifis Alanı Formülü (A_o)
-    `{_ao_formula}`
-    `F2 = √( [k/(k-1)] × r^(2/k) × [(1 - r^((k-1)/k)) / (1 - r)] ),  r = P2 / P1`
-
-    | Parametre Tanımı | Sembol | Sayısal Değer | Birim / Not |
-    | :--- | :---: | :---: | :--- |
-    | Vana Başına Kütlesel Yük ({N_working} Vana) | W_valve | **{loads['w_total_kg_h']/N_working:,.1f}** | kg/h |
-    | Relieving Absolüt Basınç (P1) | P1 | **{P1_kPa_a:.2f}** | kPa_a ({P1_mbar_a:.1f} mbar_a) |
-    | Çıkış Sırt Basıncı (P2) | P2 | **{P2_kPa_a:.2f}** | kPa_a ({P_atm_min:.1f} mbar_a) |
-    | Basınç Düşüşü (ΔP) | ΔP | **{P1_kPa_a - P2_kPa_a:.2f}** | kPa |
-    | Basınç Oranı (r = P2/P1) | r | **{_r:.4f}** | {_regime} |
-    {_flow_row}
-    | Vana Tahliye Katsayısı | Kd | **0.85** | Gerekli alan için referans değer; vana kapasitesi modelin katalog Kd'si ile |
-    | Sırt Basıncı Düzeltmesi | Kb | **1.0** | Yalnızca kritik akışta uygulanır (API 520 Eq. 13); subkritik formülde (Eq. 19) yer almaz |
-    | Rupture Disc Faktörü | Kc | **1.0** | Kombinasyon yok varsayımı |
-    | **API 520 Gerekli Efektif Orifis Alanı** | **A_o** | **{subcrit['A_o_mm2']:,.1f}** | **mm² ({subcrit['A_o_in2']:.1f} in²)** |
-    """)
-
-with exp4:
-    is_insulated = "Yalıtımlı Çift Cidarlı Tank" if insulation_factor_F <= 0.3 else "Yalıtımsız / Hasarlı Tank"
-    fire_is_sub = "Subcritical" if fire_subcrit['is_subcritical'] else "Critical"
-    _fire_flow = (f"F2={fire_subcrit['F2']:.4f}" if fire_subcrit['is_subcritical']
-                  else f"C_crit={fire_subcrit['C_crit']:.5f}, F2=1.0")
-    _gov_margin_txt = f"%{governing_margin_pct:.2f}" if governing_margin_pct is not None else "N/A"
-    _gov_op_mark = "🏆 **Governing**" if not governing_is_fire else "Operasyonel"
-    _gov_fire_mark = "🏆 **Governing**" if governing_is_fire else "Yangın"
-    st.markdown(f"""
-    #### 🧭 Governing Kararının Gerekçesi (A_o bazlı)
-    | Senaryo | W (kg/h) | Q_a (m³/h) | Q_a Basıncı P1 (kPa_a) | Gerekli A_o (mm²/valf) |
-    | :--- | ---: | ---: | ---: | ---: |
-    | {_gov_fire_mark} — Yangın | {fire_res['w_fire_kg_h']:,.1f} | {fire_q_a_total:,.1f} | {P1_fire_kPa_a:.3f} (%{fire_overpressure_pct:.0f} OP) | {fire_subcrit['A_o_mm2']:,.1f} |
-    | {_gov_op_mark} — Operasyonel | {loads['w_total_kg_h']:,.1f} | {q_a_total:,.1f} | {P1_kPa_a:.3f} (%{Overpressure_pct:.0f} OP) | {subcrit['A_o_mm2']:,.1f} |
-    | **Fark (marj)** | | | | **{_gov_margin_txt}** |
-
-    ⚠️ **Not:** Q_a değerleri her senaryonun **kendi relieving basıncında** hesaplanır (yangın %{fire_overpressure_pct:.0f}, operasyonel %{Overpressure_pct:.0f} overpressure). Bu nedenle Q_a'lar senaryolar arası doğrudan karşılaştırılamaz; governing kararı **gerekli A_o** (ortak referans Kd = 0.85) baz alınarak verilir. Aynı 1 mm² orifis, yangın basıncında daha fazla hava geçirir; bu yüzden daha küçük A_o daha büyük Q_a üretebilir.
-    """)
-    if governing_borderline and governing_margin_pct is not None:
-        st.warning(
-            f"⚠️ **Governing Sınırda:** İki senaryonun gerekli alanları arasındaki fark yalnızca **{_gov_margin_txt}** (eşik %5). "
-            f"Seçilen vana, A_o bazlı seçim gereği **her iki senaryoyu da** karşılar; ancak girdilerdeki küçük değişiklikler "
-            f"governing senaryoyu değiştirebilir — her iki senaryoyu da raporlayın."
-        )
-
-    st.markdown(f"""
-    #### 🚒 Yangın Senaryosu (Fire Case) Tahliye Debisi & Hüküm Süren (Governing) Senaryo Analizi
-    `Q_fire = C × F × (A_wetted ^ 0.82) (kW)`
-    `C = {fire_res['fire_coefficient_c_si']:.1f}` (API 521 SI korelasyon katsayısı, birim kW/m^1.64 — ısı akısı **değildir**)
-    `W_fire = (Q_fire × 3600) / L (kg/h)`
-
-    | Parametre / Senaryo | Değer | Birim / Açıklama |
-    | :--- | :---: | :--- |
-    | Islatılmış Tank Yüzey Alanı (A_wetted) | **{wetted_area_m2:,.0f}** | m² |
-    | Yalıtım / Çevre Faktörü (F) | **{insulation_factor_F:.2f}** | {is_insulated} (kaynağı proje/API 521 kılavuzu ile doğrulanmalı) |
-    | LNG Buharlaşma Gizli Isısı (L) | **{latent_heat_kJ_kg:,.0f}** | kJ/kg (relieving koşulunda doğrulanmalı) |
-    | Yangın Tahliye Sıcaklığı (T_fire) | **{T_fire_input:.1f} {T_fire_unit}** | Yangın senaryosu gaz sıcaklığı |
-    | Yangın Relieving Basıncı (P1_fire) | **{P1_fire_kPa_a:.2f}** | kPa_a (%{fire_overpressure_pct:.0f} overpressure) |
-    | Yangın Gaz Z Faktörü ({eos_code}) | **{fire_Z:.4f}** | - |
-    | Yangın Dinamik k = Cp/Cv | **{fire_k:.3f}** | - |
-    | Akış Rejimi | **{fire_is_sub}** | {_fire_flow} |
-    | Yangın Vana Kd Politikası | **Katalog Kd** | Her vana kendi sertifikalı/katalog Kd değeriyle; gerekli alan referans Kd=0.85 |
-    | **Yangın Durumu Isı Girişi (Q_fire)** | **{fire_res['q_fire_kW']:,.1f}** | **kW** |
-    | **Yangın Senaryosu Tahliye Debisi (W_fire)** | **{fire_res['w_fire_kg_h']:,.1f}** | **kg/h** ({fire_q_a_total:,.1f} m³/h Hava) |
-    | **Yangın Senaryosu Gerekli A_o (referans Kd=0.85)** | **{fire_subcrit['A_o_mm2']:,.1f}** | **mm²** ({fire_is_sub}) |
-    | **Operasyonel Tahliye Debisi (W_operasyonel)** | **{loads['w_total_kg_h']:,.1f}** | **kg/h** ({q_a_total:,.1f} m³/h Hava) |
-    | **Operasyonel Gerekli A_o (referans Kd=0.85)** | **{subcrit['A_o_mm2']:,.1f}** | **mm²** |
-    | **🏆 HÜKÜM SÜREN (GOVERNING) SENARYO** | **{governing_scenario}** | **A_o = {governing_A_o_mm2:,.1f} mm²** (aynı Kd bazı) |
-    """)
-
-# Main Section 2: Commercial Manufacturer PSV Database Matching
-st.header("2. Entegre PSV Üretici Vana Kataloğu Eşleştirmesi")
-st.caption("Anderson Greenwood, Crosby, Consolidated, Leser, Farris, Fukui Seisakusho, Birkett, Herose, Parker Bestobell, Bopp & Reuther, Weir Sebim ve Mercer marka katalog modellerinin sorgu sonuçları:")
-st.caption("⚠️ *Katalog orifis alanları ve Kd değerleri **temsilidir (indicative)**; nihai seçim ve sipariş öncesi üretici sertifikalı kapasite tablosu doğrulanmalıdır.*")
-
-col_v_toggle, col_v_info = st.columns([3, 2])
-with col_v_toggle:
-    show_all_valves = st.checkbox(
-        "🔍 Tüm Uygun Vanaları Göster (%90 - %200 Kapasite)",
-        value=True, key='in_show_all_valves',
-        help="İşaretlendiğinde kapasite oranı %90.0 ile %200.0 arasındaki modeller listelenir (aşırı büyük modeller filtrelenir). İşaret kaldırıldığında sadece %100 - %200 arası modeller gösterilir."
-    )
-with col_v_info:
-    st.info("💡 %90 - %100 aralığı sınırda modellerdir. %200'den büyük aşırı boyutlandırılmış modeller (oversized / chattering riski) filtrelenmiştir.")
-
-if show_all_valves:
-    filtered_valves = [v for v in matched_valves if 90.0 <= v['coverage_pct'] <= 200.0]
-else:
-    filtered_valves = [v for v in matched_valves if 100.0 <= v['coverage_pct'] <= 200.0]
-
-if not filtered_valves and matched_valves:
-    if all(v['coverage_pct'] > 200.0 for v in matched_valves):
-        st.info("ℹ️ Girilen tahliye debisi çok düşük olduğundan tüm modeller %200 üzerindedir. En küçük modeller listelenmiştir:")
-        filtered_valves = sorted(matched_valves, key=lambda x: x['coverage_pct'])[:3]
-    elif all(v['coverage_pct'] < 90.0 for v in matched_valves):
-        st.warning("⚠️ Yüksek debi nedeniyle hiçbir model %90 kapasiteye ulaşamamaktadır. Vana adedini (N) artırınız.")
-        filtered_valves = sorted(matched_valves, key=lambda x: -x['coverage_pct'])[:3]
-
-matched_df = pd.DataFrame(filtered_valves)
-if not matched_df.empty:
-    matched_df_display = matched_df[['manufacturer', 'series', 'type', 'dn_size', 'orifice_area_mm2', 'coverage_pct', 'status', 'standards']].copy()
-    matched_df_display.columns = ['Üretici Marka', 'Model Serisi', 'Vana Tipi', 'Anma Çapı', 'Orifis Alanı (mm²)', 'Kapasite Oranı (%)', 'Öneri Durumu', 'Standartlar']
-
-    st.dataframe(
-        matched_df_display.style.format({
-            'Orifis Alanı (mm²)': '{:,.0f}',
-            'Kapasite Oranı (%)': '%{:.1f}'
-        })
-    )
-else:
-    st.warning("Seçilen filtre kriterlerini karşılayan vana bulunamadı.")
-
-
-# Interactive Plotly Charts
-st.header("3. Termodinamik & Hidrolik Grafiksel Analiz")
-
-chart_col1, chart_col2 = st.columns(2)
-
-with chart_col1:
-    st.subheader("Atmosferik Basınç - Gerekli Orifis Alanı Grafiği")
-    _p_lo = max(100.0, min(P_atm_min, P_atm_max) - 50.0)
-    _p_hi = max(P_atm_min, P_atm_max) + 50.0
-    p_range = np.linspace(_p_lo, _p_hi, 25)
-    area_list = []
-
-    for p in p_range:
-        p1_kpa = (P_set + (P_set * Overpressure_pct / 100.0) + p) / 10.0
-        p2_kpa = p / 10.0
-        res_sub = calculate_api520_subcritical_orifice_area(
-            w_valve_kg_h=loads['w_total_kg_h'] / N_working,
-            P1_kPa_a=p1_kpa,
-            P2_kPa_a=p2_kpa,
-            temperature_k=t_mix_K,
-            M_g_mol=M_sizing,
-            Z=Z_sizing,
-            k=k_sizing
-        )
-        area_list.append(res_sub['A_o_mm2'])
-
-    fig1 = go.Figure()
-    fig1.add_trace(go.Scatter(x=p_range, y=area_list, mode='lines+markers', name='Gerekli Orifis Alanı (mm²)', line=dict(color='#fb7185', width=3)))
-    fig1.add_vline(x=P_atm_min, line_dash="dash", line_color="#38bdf8", annotation_text=f"Min Patm ({P_atm_min:.2f} mbar_a)")
-    fig1.add_vline(x=P_atm_max, line_dash="dot", line_color="#94a3b8", annotation_text=f"Max Patm ({P_atm_max:.2f} mbar_a)")
-    fig1.update_layout(
-        template="plotly_dark",
-        xaxis_title="Atmosferik Basınç (mbar_a)",
-        yaxis_title="Gerekli Orifis Alanı (mm²)",
-        margin=dict(l=20, r=20, t=30, b=20)
-    )
-    st.plotly_chart(fig1)
-
-with chart_col2:
-    st.subheader("Dolum Debisi - Vana Kapasite Karşılama Oranı")
-    _q_lo = max(1.0, Q_fill * 0.4)
-    _q_hi = max(_q_lo * 1.1, Q_fill * 1.8)
-    q_range = np.linspace(_q_lo, _q_hi, 25)
-
-    # Pick up to 3 relevant valves from the governing matrix (closest to 100% coverage)
-    _gov_sorted = sorted(governing_matrix, key=lambda m: abs(m['coverage_pct'] - 120.0))
-    _chart_valves = _gov_sorted[:3]
-    _chart_p1 = P1_fire_kPa_a if governing_is_fire else P1_kPa_a
-
-    _chart_flash_mass_pct = (effective_flash_pct * (M_vapor_flash / M_feed)
-                             if loads.get('flash_basis') == 'molar' else effective_flash_pct)
-
-    _chart_traces = []
-    for _v in _chart_valves:
-        _cap = calculate_valve_capacity(_v['orifice_area_mm2'], _chart_p1, P2_kPa_a, K_d=_v.get('discharge_coeff_kd', 0.85))
-        _covs = []
-        for q in q_range:
-            ld = calculate_relieving_loads(q_fill_m3_h=q, rho_lng_kg_m3=rho_feed, rho_v_kg_m3=rho_v_disp,
-                                           flash_pct=_chart_flash_mass_pct, w_bog_kg_h=w_bog_kg_h, flash_basis='mass')
-            qa = calculate_nfpa59a_air_equivalent(ld['w_total_kg_s'], temperature_k=t_mix_K, Z=Z_sizing, M_g_mol=M_sizing, k=k_sizing, K_d=0.85, P1_kPa_a=_chart_p1, P2_kPa_a=P2_kPa_a) / N_working
-            _covs.append((_cap / max(1.0, qa)) * 100.0)
-        _label = f"{_v['size_name'].split(' (')[0]} ({_v['orifice_area_mm2']:.0f}mm²)"
-        _chart_traces.append(go.Scatter(x=q_range, y=_covs, mode='lines', name=_label, line=dict(width=2)))
-
-    fig2 = go.Figure()
-    for _t in _chart_traces:
-        fig2.add_trace(_t)
-    fig2.add_hline(y=100.0, line_dash="dash", line_color="#ef4444", annotation_text="%100 Kapasite Sınırı")
-    fig2.add_vline(x=Q_fill, line_dash="dot", line_color="#38bdf8", annotation_text=f"Mevcut Dolum ({Q_fill:,.0f} m³/h)")
-    fig2.update_layout(
-        template="plotly_dark",
-        xaxis_title="LNG Dolum Debisi (m³/h)",
-        yaxis_title="Kapasite Karşılama Oranı (%)",
-        margin=dict(l=20, r=20, t=30, b=20)
-    )
-    st.plotly_chart(fig2)
-
-# Engineering Recommendation Panel
-st.header("4. Mühendislik Çözüm Önerileri")
-
-# Find smallest adequate valve and next candidates from the GOVERNING scenario matrix
-if not governing_matrix:
-    st.error("❌ **Vana veritabanı yüklenemedi veya boş.** `psv_database.json` dosyasını kontrol edin.")
-    st.stop()
-
+# --- PRIMARY VALVE SELECTION & MAX FILL SOLVE (for top Decision Strip + Tab 1 + Report) ---
 _sorted_matrix = sorted(governing_matrix, key=lambda m: m['orifice_area_mm2'])
 _best_valve = None
 _second_valve = None
 _adequate = False
-# Prefer valves inside the recommended 100% - 200% capacity window
 _in_window = [m for m in _sorted_matrix if 100.0 <= m['coverage_pct'] <= 200.0]
 if _in_window:
     _best_valve = _in_window[0]
@@ -1747,9 +1810,9 @@ _best_cov = _best_valve['coverage_pct']
 _best_area = _best_valve['orifice_area_mm2']
 _second_name = _second_valve['size_name'] if _second_valve else '-'
 _second_cov = _second_valve['coverage_pct'] if _second_valve else 0.0
+_best_util = (100.0 / _best_cov * 100.0) if _best_cov > 0.0 else float('inf')
+_second_util = (100.0 / _second_cov * 100.0) if _second_cov > 0.0 else float('inf')
 
-# Maximum allowable fill rate: solved from the OPERATIONAL mass balance with the
-# smallest adequate operational valve. Never derived from a fire-governed matrix.
 _op_sorted = sorted(matrix, key=lambda m: m['orifice_area_mm2'])
 _op_window = [m for m in _op_sorted if 100.0 <= m['coverage_pct'] <= 200.0]
 if _op_window:
@@ -1763,98 +1826,576 @@ _flash_mass_pct_for_solver = (effective_flash_pct * (M_vapor_flash / M_feed)
                               if loads.get('flash_basis') == 'molar' else effective_flash_pct)
 _max_fill_q = None
 if _op_best is not None:
-    _max_fill_q = _solve_max_fill_m3_h(
-        _op_best, n_working=N_working, p1_kpa=P1_kPa_a, p2_kpa=P2_kPa_a,
+    _max_fill_q = _cached_solve_max_fill(
+        _op_best['air_capacity_m3_h'], n_working=N_working, p1_kpa=P1_kPa_a, p2_kpa=P2_kPa_a,
         t_mix_k=t_mix_K, z_sizing=Z_sizing, m_sizing=M_sizing, k_sizing=k_sizing,
         rho_feed=rho_feed, rho_v_disp=rho_v_disp, w_bog_kg_h=w_bog_kg_h,
-        flash_mass_pct=_flash_mass_pct_for_solver, q_hi_hint=max(Q_fill, 1.0) * 8.0
+        flash_mass_pct=_flash_mass_pct_for_solver, q_hi_hint=max(Q_fill, 1.0) * 8.0,
+        flash_manual_mode=flash_manual_mode, w_flash_manual_kg_h=w_flash_manual_kg_h,
     )
-_best_util = (100.0 / _best_cov * 100.0) if _best_cov > 0.0 else float('inf')
-_second_util = (100.0 / _second_cov * 100.0) if _second_cov > 0.0 else float('inf')
 
-if _best_valve.get('valve_category') == 'spring' and valve_type_code == 'all':
+# --- CONDITIONAL COMPOSITION & OVERPRESSURE ALERTS ---
+if abs(total_composition_pct - 100.0) >= 0.01:
+    diff_pct = 100.0 - total_composition_pct
     st.warning(
-        "⚠️ **Tip Uyarısı:** Seçilen en küçük uygun vana **yaylı** tiptedir. Bu araç PORV (pilot kumandalı) "
-        "odaklıdır; soldaki **Vana Tipi Filtresi → 'Yalnızca Pilot Kumandalı'** seçeneği ile aday havuzunu "
-        "proje tip şartına göre daraltın. Tip ve geri basınç davranışı seçimi doğrudan etkiler."
-    )
-elif valve_type_code == 'pilot' and not _adequate:
-    st.info(
-        "ℹ️ Pilot-only filtrede %100-%200 penceresinde vana bulunamadı; adaylar mevcut en küçük pilot "
-        "modellerden referans olarak gösterilmektedir. Vana adedini (N) veya katalog kapsamını gözden geçirin."
+        f"**LNG Kompozisyon Uyarısı:** Girilen gaz bileşenlerinin mol toplamı **%{total_composition_pct:.2f}** "
+        f"(Fark: **%{diff_pct:+.2f}**). Hesaplamalar %100'e normalize edilmiş kesirlerle yürütüldü; "
+        f"sol paneldeki **Kompozisyonu %100'e Eşitle** düğmesiyle sabitleyebilirsiniz."
     )
 
-col_rec1, col_rec2, col_rec3 = st.columns(3)
+if Overpressure_pct == 0.0:
+    st.info("**Aşırı Basınç Bilgisi:** Overpressure **%0.0** seçildi; vana set basıncında tam açılma kapasitesiyle değerlendirilmektedir.")
 
-with col_rec1:
-    if _adequate and _best_cov <= 200.0:
-        st.success(f"""
-        ### 🌟 Seçenek A (Tavsiye Edilen)
-        **En Küçük Uygun Vana**:
-        - **{_best_name}** (A_orifice = {_best_area:,.0f} mm²)
-        - Kapasite Karşılama Oranı: **%{_best_cov:.1f}** (kapsama)
-        - Gerçek Kapasite Kullanımı (talep/kapasite): **%{_best_util:.1f}**
-        - {N_working}+{N_spare} konfigürasyonu için seçim; katalog verisi `indicative`, sertifikalı kapasite teyidi gerekir.
-        """)
-    elif _adequate:
-        st.warning(f"""
-        ### ⚠️ Seçenek A (Sınırlı Uygunluk)
-        **%100-%200 Penceresinde Vana Yok**:
-        - Mevcut katalogda %100-%200 aralığında vana bulunmamaktadır.
-        - En yakın uygun vana: **{_best_name}** (A_orifice = {_best_area:,.0f} mm²)
-        - Kapasite Karşılama Oranı: **%{_best_cov:.1f}** (kullanım **%{_best_util:.1f}**) → %200 üzeri (aşırı boyutlandırma riski).
-        - Öneri: çalışan vana adedini (N) artırın veya ara çap modeli tedarikçiden talep edin.
-        """)
-    else:
-        st.error(f"""
-        ### ❌ Uygun Vana Bulunamadı
-        - En yüksek kapasiteli vana: **{_best_name}** (%{_best_cov:.1f})
-        - Vana konfigürasyonu veya dolum debisi gözden geçirilmelidir.
-        """)
+# --- EXECUTIVE DECISION STRIP (Above-the-fold) ---
+_gov_p1_kpa = P1_fire_kPa_a if governing_is_fire else P1_kPa_a
+_gov_margin_label = f"Marj: %{governing_margin_pct:.1f}" if governing_margin_pct is not None else "Marj: —"
+_gov_badge = (
+    '<span class="status-badge status-warn">Sınırda (&lt;%5)</span>'
+    if governing_borderline
+    else '<span class="status-badge status-ok">Belirleyici</span>'
+)
 
-with col_rec2:
-    if _adequate and _second_valve:
-        n_extra = N_working + 1
-        st.warning(f"""
-        ### ⚠️ Seçenek B (Yedek Kapasite)
-        **Daha Büyük Vana Alternatifi**:
-        - **{_second_name}** (A_orifice = {_second_valve['orifice_area_mm2']:,.0f} mm²)
-        - Kapasite Karşılama Oranı: **%{_second_cov:.1f}** (kullanım **%{_second_util:.1f}**)
-        - Fazla emniyet marjı sağlar.
-        """)
-    elif _adequate:
-        st.info("ℹ️ İkinci uygun vana alternatifi bulunmamaktadır.")
-    else:
-        st.warning(f"""
-        ### ⚠️ Seçenek B (Konfigürasyon Revizyonu)
-        **Vana Adedini Arttırma**:
-        - Vana düzeni **{N_working + 1} Çalışan + {N_spare} Yedek** olarak güncellenmelidir.
-        """)
+if _adequate and _best_cov <= 200.0:
+    _valve_badge = '<span class="status-badge status-ok">Uygun</span>'
+elif _adequate:
+    _valve_badge = '<span class="status-badge status-warn">&gt;%200 Aşırı</span>'
+else:
+    _valve_badge = '<span class="status-badge status-err">Yetersiz</span>'
 
-with col_rec3:
-    if _adequate and _max_fill_q is not None and _op_best is not None:
-        _op_best_name = _op_best['size_name']
-        _fire_note = (
-            "\n        - ℹ️ *Hüküm süren senaryo yangın olduğundan bu limit **operasyonel kütle dengesinden** ayrıca çözülmüştür; "
-            "yangın yükü dolum debisinden bağımsızdır.*" if governing_is_fire else ""
+_max_fill_display = f"{_max_fill_q:,.0f} m³/h" if _max_fill_q is not None else "Sınır Dışı"
+
+d_col1, d_col2, d_col3, d_col4 = st.columns(4)
+with d_col1:
+    st.markdown(f"""
+    <div class="decision-card" role="region" aria-label="Belirleyici Senaryo" aria-live="polite">
+        <div class="decision-label">Belirleyici Senaryo</div>
+        <div class="decision-value">{governing_scenario}</div>
+        <div class="decision-sub">{_gov_badge}{_gov_margin_label}</div>
+    </div>
+    """, unsafe_allow_html=True)
+with d_col2:
+    st.markdown(f"""
+    <div class="decision-card" role="region" aria-label="Gerekli Orifis Alanı" aria-live="polite">
+        <div class="decision-label">Gerekli Orifis Alanı (A_o, Kd=0.85)</div>
+        <div class="decision-value">{governing_A_o_mm2:,.1f} mm²</div>
+        <div class="decision-sub">Debi: {governing_w_total_kg_h:,.0f} kg/h · P1: {_gov_p1_kpa:.2f} kPa_a</div>
+    </div>
+    """, unsafe_allow_html=True)
+with d_col3:
+    st.markdown(f"""
+    <div class="decision-card" role="region" aria-label="Önerilen En Küçük Uygun Vana" aria-live="polite">
+        <div class="decision-label">Önerilen En Küçük Uygun Vana</div>
+        <div class="decision-value">{html.escape(str(_best_name))}</div>
+        <div class="decision-sub">{_valve_badge}%{_best_cov:.1f} kapsama · %{_best_util:.1f} kullanım</div>
+    </div>
+    """, unsafe_allow_html=True)
+with d_col4:
+    _op_best_area = _op_best['orifice_area_mm2'] if _op_best else _best_area
+    _max_fill_sub = (
+        f"Operasyonel baz: {N_working}+{N_spare} ({_op_best_area:,.0f} mm²)"
+        if governing_is_fire and _op_best is not None and _op_best.get('size_name') != _best_name
+        else f"Düzen: {N_working} Çalışan + {N_spare} Yedek ({_op_best_area:,.0f} mm²)"
+    )
+    st.markdown(f"""
+    <div class="decision-card" role="region" aria-label="Maksimum İzin Verilen Dolum Debisi" aria-live="polite">
+        <div class="decision-label">Maks. İzin Verilen Dolum Debisi</div>
+        <div class="decision-value">{_max_fill_display}</div>
+        <div class="decision-sub">{_max_fill_sub}</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+P1_max_kPa_a = (P_set + P_set * (Overpressure_pct / 100.0) + P_atm_max) / 10.0
+P_design_mbar_g = P_set + P_atm_max - 1013.25
+with st.expander("Tasarım Basıncı ve Atmosferik Baz Özeti", expanded=False):
+    _dp1, _dp2 = st.columns(2)
+    with _dp1:
+        st.markdown(
+            f"**Max. Atmosferik Basınç Tasarım Kontrolü**\n"
+            f"- Max. Relieving Pressure (P1_max): **{P1_max_kPa_a:.2f} kPa_a**\n"
+            f"- Tank Tasarım Basıncı (P_set + P_atm_max): **{P_design_mbar_g:.1f} mbar_g** (P_atm_max = {P_atm_max:.2f} mbar_a)"
         )
-        st.info(f"""
-        ### 🛑 Seçenek C (Dolum Debisi Limiti)
-        **Mevcut Vanayı Koruma**:
-        - Operasyonel en küçük uygun vana: **{_op_best_name}**
-        - Bu vana düzeni korunursa maksimum dolum debisi **{_max_fill_q:,.0f} m³/h** (P1'de hava kapasitesi kapsaması).{_fire_note}
-        """)
+    with _dp2:
+        st.markdown(
+            f"**Boyutlandırma Bazı (Minimum Atmosferik)**\n"
+            f"- P1 (Kritik Boyutlandırma): **{P1_kPa_a:.2f} kPa_a** (P_atm_min = {P_atm_min:.2f} mbar_a)\n"
+            f"- En düşük gaz yoğunluğu nedeniyle en büyük orifis alanı (konservatif yaklaşım)"
+        )
+
+if not vle_res.get('converged', True):
+    st.warning(f"**VLE Flaş Yakınsama Uyarısı:** Faz dengesi {vle_res.get('iterations', '?')} iterasyonda tam yakınsamadı; Z/k/ρ_v sonuçları yaklaşık değerdir.")
+if vle_res.get('phase_split_model') == 'wilson_initial' and eos_code in ('HEOS', 'IDEAL'):
+    st.info(
+        f"**Faz Ayrımı Modeli:** {vle_res.get('eos_used', eos_code)} seçili; iki fazlı faz ayrımı Wilson K-değerleriyle "
+        f"başlatılmakta, gaz özellikleri (Z, k, ρ_v, M) seçilen EOS ile hesaplanmaktadır."
+    )
+
+# --- 4-TAB MAIN WORKSPACE ---
+tab_valves, tab_formulas, tab_charts, tab_report = st.tabs([
+    "Vana Seçimi ve Matris",
+    "Mühendislik Formülleri ve Termodinamik",
+    "Grafiksel Analiz",
+    "Rapor ve Dışa Aktarma",
+])
+
+with tab_valves:
+    st.header("Belirleyici Vana Matrisi ve Mühendislik Önerileri")
+    _valve_type_label = {'pilot': "Yalnızca Pilot Kumandalı", 'spring': "Yalnızca Yaylı", 'all': "Tümü (Pilot + Yaylı)"}[valve_type_code]
+    st.caption(
+        f"Aktif senaryo: **{governing_scenario}** | P1 = **{_gov_p1_kpa:.2f} kPa_a**, P2 = **{P2_kPa_a:.2f} kPa_a** | "
+        f"Vana tipi: **{_valve_type_label}** — Katalog orifis alanları ve Kd değerleri temsilidir (indicative); "
+        f"sipariş öncesi üretici sertifikalı kapasite tablosu doğrulanmalıdır."
+    )
+
+    filter_mode = st.radio(
+        "Vana Görünüm Filtresi:",
+        FILTER_MODE_OPTIONS,
+        horizontal=True,
+        key='in_filter_mode',
+        help="Kriyojenik emniyet prensipleri ve API 520 Part II uyarınca %90 altı yetersiz, %200 üzeri ise aşırı boyutlandırılmış (chattering / flutter riski) vanalar filtrelenir."
+    )
+
+    gov_df_display, _gov_fb = _build_valve_table_df(
+        governing_matrix, valve_meta_map, filter_mode, recommended_name=_best_name
+    )
+    if _gov_fb is not None:
+        if _gov_fb[0] == "warning":
+            st.warning(_gov_fb[1])
+        else:
+            st.info(_gov_fb[1])
+
+    def _highlight_recommended_row(row):
+        if str(row['Vana Modeli']).startswith("★ Önerilen · "):
+            return ['background-color: rgba(16, 185, 129, 0.14); font-weight: 600;'] * len(row)
+        return [''] * len(row)
+
+    st.dataframe(
+        gov_df_display.style.apply(_highlight_recommended_row, axis=1).format({
+            'Orifis Alanı (mm²)': '{:,.0f}',
+            'Kd (Katalog)': '{:.3f}',
+            'Hava Kapasitesi (m³/h)': '{:,.0f}',
+            'Kapasite Oranı (%)': '%{:.1f}',
+            'Kullanım (%)': '%{:.1f}',
+        }),
+        width="stretch",
+    )
+
+    _csv_col, _ = st.columns([2, 5])
+    with _csv_col:
+        st.download_button(
+            "Vana Matrisini İndir (CSV)",
+            data=gov_df_display.to_csv(index=False).encode('utf-8-sig'),
+            file_name="LNG_PORV_Vana_Matrisi.csv",
+            mime="text/csv",
+            width="stretch",
+        )
+
+    if governing_is_fire:
+        with st.expander("Operasyonel Senaryo Vana Matrisi (Referans)", expanded=False):
+            st.caption(f"Operasyonel P1 = {P1_kPa_a:.2f} kPa_a | W_total = {loads['w_total_kg_h']:,.1f} kg/h | A_o = {subcrit['A_o_mm2']:,.1f} mm²")
+            op_df_display, _op_fb = _build_valve_table_df(matrix, valve_meta_map, filter_mode)
+            if _op_fb is not None:
+                st.info(_op_fb[1])
+            st.dataframe(
+                op_df_display.style.format({
+                    'Orifis Alanı (mm²)': '{:,.0f}',
+                    'Kd (Katalog)': '{:.3f}',
+                    'Hava Kapasitesi (m³/h)': '{:,.0f}',
+                    'Kapasite Oranı (%)': '%{:.1f}',
+                    'Kullanım (%)': '%{:.1f}',
+                }),
+                width="stretch",
+            )
     else:
-        st.info("""
-        ### 🛑 Seçenek C (Sistem Revizyonu)
-        **Saha Koşullarını Değiştirme**:
-        - Tank basıncı veya dolum debisi gözden geçirilmelidir.
+        with st.expander("Yangın Senaryosu Vana Matrisi (Referans)", expanded=False):
+            st.caption(
+                f"Operasyonel senaryo belirleyici olduğundan yangın senaryosu ilave kapasite gerektirmemektedir. "
+                f"(Yangın P1 = {P1_fire_kPa_a:.2f} kPa_a | W_fire = {fire_res['w_fire_kg_h']:,.1f} kg/h | A_o = {fire_subcrit['A_o_mm2']:,.1f} mm²)"
+            )
+            fire_df_display, _fire_fb = _build_valve_table_df(fire_matrix, valve_meta_map, filter_mode)
+            if _fire_fb is not None:
+                st.info(_fire_fb[1])
+            st.dataframe(
+                fire_df_display.style.format({
+                    'Orifis Alanı (mm²)': '{:,.0f}',
+                    'Kd (Katalog)': '{:.3f}',
+                    'Hava Kapasitesi (m³/h)': '{:,.0f}',
+                    'Kapasite Oranı (%)': '%{:.1f}',
+                    'Kullanım (%)': '%{:.1f}',
+                }),
+                width="stretch",
+            )
+
+    st.subheader("Mühendislik Çözüm Önerileri")
+
+    if _best_valve.get('valve_category') == 'spring' and valve_type_code == 'all':
+        st.warning(
+            "**Tip Uyarısı:** Seçilen en küçük uygun vana **yaylı** tiptedir. Bu araç PORV (pilot kumandalı) "
+            "odaklıdır; soldaki **Vana Tipi Filtresi → 'Yalnızca Pilot Kumandalı'** seçeneği ile aday havuzunu "
+            "proje tip şartına göre daraltın."
+        )
+    elif valve_type_code == 'pilot' and not _adequate:
+        st.info(
+            "Pilot-only filtrede %100-%200 penceresinde vana bulunamadı; adaylar mevcut en küçük pilot "
+            "modellerden referans olarak gösterilmektedir. Vana adedini (N) veya katalog kapsamını gözden geçirin."
+        )
+
+    col_rec1, col_rec2, col_rec3 = st.columns(3)
+
+    with col_rec1:
+        if _adequate and _best_cov <= 200.0:
+            st.success(f"""
+            ### Seçenek A (Tavsiye Edilen)
+            **En Küçük Uygun Vana:**
+            - **{_best_name}** (A_orifice = {_best_area:,.0f} mm²)
+            - Kapasite Karşılama Oranı: **%{_best_cov:.1f}** (kapsama)
+            - Gerçek Kapasite Kullanımı: **%{_best_util:.1f}**
+            - {N_working}+{N_spare} konfigürasyonu için seçim; katalog verisi `indicative`, sertifikalı kapasite teyidi gerekir.
+            """)
+        elif _adequate:
+            st.warning(f"""
+            ### Seçenek A (Sınırlı Uygunluk)
+            **%100-%200 Penceresinde Vana Yok:**
+            - Mevcut katalogda %100-%200 aralığında vana bulunmamaktadır.
+            - En yakın uygun vana: **{_best_name}** (A_orifice = {_best_area:,.0f} mm²)
+            - Kapasite Karşılama Oranı: **%{_best_cov:.1f}** (kullanım **%{_best_util:.1f}**) → %200 üzeri (aşırı boyutlandırma riski).
+            - Öneri: çalışan vana adedini (N) artırın veya ara çap modeli tedarikçiden talep edin.
+            """)
+        else:
+            st.error(f"""
+            ### Uygun Vana Bulunamadı
+            - En yüksek kapasiteli vana: **{_best_name}** (%{_best_cov:.1f})
+            - Vana konfigürasyonu veya dolum debisi gözden geçirilmelidir.
+            """)
+
+    with col_rec2:
+        if _adequate and _second_valve:
+            st.info(f"""
+            ### Seçenek B (Yedek Kapasite)
+            **Daha Büyük Vana Alternatifi:**
+            - **{_second_name}** (A_orifice = {_second_valve['orifice_area_mm2']:,.0f} mm²)
+            - Kapasite Karşılama Oranı: **%{_second_cov:.1f}** (kullanım **%{_second_util:.1f}**)
+            - Fazla emniyet marjı sağlar.
+            """)
+        elif _adequate:
+            st.info("İkinci uygun vana alternatifi bulunmamaktadır.")
+        else:
+            st.warning(f"""
+            ### Seçenek B (Konfigürasyon Revizyonu)
+            **Vana Adedini Artırma:**
+            - Vana düzeni **{N_working + 1} Çalışan + {N_spare} Yedek** olarak güncellenmelidir.
+            """)
+
+    with col_rec3:
+        if _adequate and _max_fill_q is not None and _op_best is not None:
+            _op_best_name = _op_best['size_name']
+            _fire_note = (
+                "\n            - *Belirleyici senaryo yangın olduğundan bu limit **operasyonel kütle dengesinden** ayrıca çözülmüştür; "
+                "yangın yükü dolum debisinden bağımsızdır.*" if governing_is_fire else ""
+            )
+            st.info(f"""
+            ### Seçenek C (Dolum Debisi Limiti)
+            **Mevcut Vanayı Koruma:**
+            - Operasyonel en küçük uygun vana: **{_op_best_name}**
+            - Bu vana düzeni korunursa maksimum dolum debisi **{_max_fill_q:,.0f} m³/h** (P1'de hava kapasitesi kapsaması).{_fire_note}
+            """)
+        else:
+            st.info("""
+            ### Seçenek C (Sistem Revizyonu)
+            **Saha Koşullarını Değiştirme:**
+            - Tank basıncı veya dolum debisi gözden geçirilmelidir.
+            """)
+
+with tab_formulas:
+    st.header("Termodinamik Özellikler ve Mühendislik Hesap Detayları")
+
+    if isenthalpic_res is not None:
+        fp = isenthalpic_res['flash_pct']
+        if fp < 0.01:
+            flash_value = f"%{fp:.4f}"
+        elif fp < 1.0:
+            flash_value = f"%{fp:.3f}"
+        else:
+            flash_value = f"%{fp:.2f}"
+        if isenthalpic_res['converged']:
+            flash_tooltip = f"T_flash = {isenthalpic_res['T_flash_K']:.2f} K"
+            if fp <= 0.001:
+                flash_tooltip += " · Subcooled"
+        else:
+            flash_tooltip = "Yakınsama uyarısı"
+    else:
+        flash_value = f"%{vle_res['flash_pct']:.2f}"
+        flash_tooltip = "Sabit / Manuel"
+
+    m_col1, m_col2, m_col3 = st.columns(3)
+    with m_col1:
+        st.markdown(f"""
+        <div class="metric-card">
+            <div class="metric-label">Sıvı LNG Yoğunluğu (ρ_LNG @ {T_tank_input:.1f} {T_tank_unit})</div>
+            <div class="metric-value">{rho_lng:.1f} kg/m³</div>
+        </div>
+        """, unsafe_allow_html=True)
+    with m_col2:
+        st.markdown(f"""
+        <div class="metric-card">
+            <div class="metric-label">Buhar Faz Mol Kütlesi (M_vapor)</div>
+            <div class="metric-value">{M_vapor:.2f} g/mol</div>
+        </div>
+        """, unsafe_allow_html=True)
+    with m_col3:
+        st.markdown(f"""
+        <div class="metric-card">
+            <div class="metric-label">Gaz Z Faktörü ({html.escape(str(vle_res['eos_used']))})</div>
+            <div class="metric-value">{Z_factor:.4f}</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    m_col4, m_col5, m_col6 = st.columns(3)
+    with m_col4:
+        st.markdown(f"""
+        <div class="metric-card">
+            <div class="metric-label">Dinamik k = Cp/Cv ({T_relief_input:.1f} {T_relief_unit})</div>
+            <div class="metric-value">{k_factor:.3f}</div>
+        </div>
+        """, unsafe_allow_html=True)
+    with m_col5:
+        st.markdown(f"""
+        <div class="metric-card">
+            <div class="metric-label">Dolum Flaş Oranı (VF)</div>
+            <div class="metric-value">{flash_value}</div>
+            <div class="metric-subtext">{flash_tooltip}</div>
+        </div>
+        """, unsafe_allow_html=True)
+    with m_col6:
+        st.markdown(f"""
+        <div class="metric-card">
+            <div class="metric-label">Toplam Operasyonel Tahliye Debisi (W_total)</div>
+            <div class="metric-value">{loads['w_total_kg_h']:,.0f} kg/h</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    st.caption("Aşağıdaki sekmelerde hesaplamalarda kullanılan matematiksel formüller ve yerine konmuş sayısal değerler detaylandırılmıştır:")
+
+    exp1, exp2, exp3, exp4 = st.tabs([
+        "1. Toplam Tahliye Debisi",
+        "2. NFPA 59A Eşdeğer Hava Debisi (Q_a)",
+        "3. API 520 Subcritical Orifis Alanı (A_o)",
+        "4. Yangın Senaryosu (Fire Case)",
+    ])
+
+    with exp1:
+        if loads.get('flash_basis') == 'molar':
+            _wf_formula = (
+                f"W_flash = Q_fill × ρ_feed × β_molar × (M_vapor/M_feed) = "
+                f"{Q_fill:,.0f} × {rho_feed:.1f} × {effective_flash_pct / 100.0:.4f} × "
+                f"({M_vapor_flash:.2f}/{M_feed:.2f}) = **{loads['w_flash_kg_h']:,.1f} kg/h**"
+            )
+            _wf_note = "Molar V/F, kütle dengesinden kütle debisine dönüştürülmüştür."
+        else:
+            _wf_formula = (
+                f"W_flash = Q_fill × ρ_feed × (Kütle %) = {Q_fill:,.0f} × {rho_feed:.1f} × "
+                f"{effective_flash_pct / 100.0:.4f} = **{loads['w_flash_kg_h']:,.1f} kg/h**"
+            )
+            _wf_note = "Kullanıcı tarafından kütlesel oran olarak girilmiştir."
+        st.markdown(f"""
+        ### Toplam Tahliye Debisi Formülleri (W_total)
+        - **Sıvı Yerdeğiştirme Debisi (W_disp)**:
+          W_disp = Q_fill × ρ_v(P1) = {Q_fill:,.0f} m³/h × {rho_v_disp:.3f} kg/m³ = **{loads['w_disp_kg_h']:,.1f} kg/h**
+          *ρ_v tank buharı bileşimi ve P1 relieving basıncında hesaplanmıştır.*
+        - **Flaş BOG Debisi (W_flash)** ({'Molar baz' if loads.get('flash_basis') == 'molar' else 'Kütlesel baz'}):
+          {_wf_formula}
+          *{_wf_note} Besleme yoğunluğu ρ_feed = {rho_feed:.1f} kg/m³ (T_cargo koşulu, {'kargo' if cargo_comp_dict else 'tank'} kompozisyonu).*
+        - **Isı Girişi Tank BOG Debisi (W_bog)**:
+          {f"W_bog = V_n × ρ_LNG × (BOR / 2400) = {V_n:,.0f} × {rho_lng:.1f} × ({bor_pct_per_day:.2f} / 2400) = **{w_bog_kg_h:,.1f} kg/h**" if bog_auto_mode else f"W_bog = **{w_bog_kg_h:,.1f} kg/h** (Manuel Giriş)"}
+        - **Toplam Kütlesel Operasyonel Tahliye Debisi (W_total)**:
+          W_total = W_disp + W_flash + W_bog = **{loads['w_total_kg_h']:,.1f} kg/h** ({loads['w_total_kg_s'] * 1000.0:.2f} g/s)
+        """)
+        if isenthalpic_res is not None:
+            y_n2_val = isenthalpic_res.get('y_vapor', {}).get('N2', 0.0) * 100.0 if isinstance(isenthalpic_res.get('y_vapor'), dict) else 0.0
+            z_n2_val = (cargo_comp_dict if (cargo_diff and cargo_comp_dict) else comp_dict).get('N2', 0.0)
+            n2_row = f"\n            | Azot Zenginleşmesi (Buhar / Sıvı) | **{y_n2_val / max(0.001, z_n2_val):.1f}x** (%{z_n2_val:.2f} → %{y_n2_val:.2f}) | mol/mol |" if z_n2_val > 0.01 else ""
+            _bound_note = "Evet (tek faz sınırı)" if isenthalpic_res.get('search_bound_hit') else "Hayır"
+            st.info(f"""
+            ### İzentalpik Flaş (PH-Flash) Detayı
+
+            | Parametre | Değer | Birim |
+            | :--- | :---: | :---: |
+            | Kargo Giriş Sıcaklığı (T_cargo) | **{T_cargo_K:.2f}** ({T_cargo_K - 273.15:.2f} °C) | K |
+            | Genleşme Flaş Sıcaklığı (T_flash) | **{isenthalpic_res['T_flash_K']:.2f}** ({isenthalpic_res['T_flash_K'] - 273.15:.2f} °C) | K |
+            | Besleme Entalpisi (h_feed) | **{isenthalpic_res['h_feed_J_mol']:.1f}** | J/mol |
+            | Buhar Oranı (VF / Flaş %) | **%{isenthalpic_res['flash_pct']:.3f}** | mol/mol |
+            | İstenen EOS | {isenthalpic_res['eos_used']} | - |
+            | Entalpi Modeli (gerçek) | {enthalpy_model} | - |
+            | Arama Sınırına Dayandı | {_bound_note} | - |
+            | Çözüm Yakınsadı | **{'Evet' if isenthalpic_res['converged'] else 'Hayır'}** | - |{n2_row}
+            """)
+
+    with exp2:
+        st.markdown(f"""
+        ### NFPA 59A Madde 8.4.10.7.4.2 Eşdeğer Hava Debisi (Q_a)
+        Q_a, proses gazı debisinin API 520 Part I ile aynı şartlarda gerektirdiği efektif orifis alanının,
+        standart şartlardaki (15 °C, 1.01325 bar_a) hava kapasitesidir:
+        `A_o,gas = (17.9 × W) / (F2 × Kd × √(P1 × ΔP)) × √(T × Z / M)`
+        `Q_a = API 520 hava kapasitesi(A_o,gas, P1, P2)`
+
+        | Parametre Tanımı | Sembol | Sayısal Değer | Birim |
+        | :--- | :---: | :---: | :---: |
+        | Toplam Kütlesel Tahliye Debisi | W_total | **{loads['w_total_kg_s']:.3f}** | kg/s |
+        | Boyutlandırma Karışım Sıcaklığı | T_mix | **{t_mix_K:.2f}** | K |
+        | Gaz Sıkıştırılabilirlik Faktörü ({sizing_eos_name}) | Z | **{Z_sizing:.4f}** | - |
+        | Buhar Faz Mol Kütlesi (karışım) | M | **{M_sizing:.2f}** | g/mol |
+        | **NFPA 59A Toplam Eşdeğer Hava Debisi** | **Q_a** | **{q_a_total:,.1f}** | **m³/h Hava** |
+        | **Vana Başına Düşen Hava Debisi ({N_working} Çalışan)** | **Q_a,per_valve** | **{q_a_per_valve:,.1f}** | **m³/h Hava/Vana** |
+        """)
+        if cargo_vapor_blend_used:
+            st.info(
+                f"**Karma Buhar Özellikleri:** Taşma+BOG buharı (tank, M={M_vapor:.2f}) ile flaş buharı "
+                f"(kargo, M={M_vapor_flash:.2f}) mol akışına göre karıştırılmış; Z, k ve M bu karışım kompozisyonu ile "
+                f"(T={t_mix_K:.2f} K, P1={P1_kPa_a:.2f} kPa_a) yeniden hesaplanmıştır: "
+                f"**M={M_sizing:.2f} g/mol, Z={Z_sizing:.4f}, k={k_sizing:.4f}**."
+            )
+
+    with exp3:
+        _r = subcrit['pressure_ratio']
+        _rc = subcrit['r_c']
+        if subcrit['is_subcritical']:
+            _regime = f"Subcritical Akış (r = {_r:.4f} > r_c = {_rc:.4f})"
+            _ao_formula = "A_o = (17.9 × W_valve) / (F2 × Kd × Kc × √(P1 × ΔP)) × √(T × Z / M)"
+            _flow_row = f"| Subcritical Akış Katsayısı (F2) | F2 | **{subcrit['F2']:.4f}** | API 520 Subcritical terimi (**kullanıldı**) |"
+        else:
+            _regime = f"Kritik Akış (r = {_r:.4f} ≤ r_c = {_rc:.4f})"
+            _ao_formula = "A_o = (W_valve / (C_crit × Kd × Kb × Kc × P1)) × √(T × Z / M)"
+            _flow_row = f"| Kritik Akış Katsayısı | C_crit | **{subcrit['C_crit']:.5f}** | API 520 Critical terimi (**kullanıldı**; F2 = 1.0) |"
+        st.markdown(f"""
+        ### API 520 Part I Gerekli Orifis Alanı Formülü (A_o)
+        `{_ao_formula}`
+        `F2 = √( [k/(k-1)] × r^(2/k) × [(1 - r^((k-1)/k)) / (1 - r)] ),  r = P2 / P1`
+
+        | Parametre Tanımı | Sembol | Sayısal Değer | Birim / Not |
+        | :--- | :---: | :---: | :--- |
+        | Vana Başına Kütlesel Yük ({N_working} Vana) | W_valve | **{loads['w_total_kg_h']/N_working:,.1f}** | kg/h |
+        | Relieving Absolüt Basınç (P1) | P1 | **{P1_kPa_a:.2f}** | kPa_a ({P1_mbar_a:.1f} mbar_a) |
+        | Çıkış Sırt Basıncı (P2) | P2 | **{P2_kPa_a:.2f}** | kPa_a ({P_atm_min:.1f} mbar_a) |
+        | Basınç Düşüşü (ΔP) | ΔP | **{P1_kPa_a - P2_kPa_a:.2f}** | kPa |
+        | Basınç Oranı (r = P2/P1) | r | **{_r:.4f}** | {_regime} |
+        {_flow_row}
+        | Vana Tahliye Katsayısı | Kd | **0.85** | Gerekli alan için referans değer; vana kapasitesi modelin katalog Kd'si ile |
+        | Sırt Basıncı Düzeltmesi | Kb | **1.0** | Yalnızca kritik akışta uygulanır (API 520 Eq. 13); subkritik formülde (Eq. 19) yer almaz |
+        | Rupture Disc Faktörü | Kc | **1.0** | Kombinasyon yok varsayımı |
+        | **API 520 Gerekli Efektif Orifis Alanı** | **A_o** | **{subcrit['A_o_mm2']:,.1f}** | **mm² ({subcrit['A_o_in2']:.1f} in²)** |
         """)
 
-# Printable Report Export Button
-st.markdown("<hr>", unsafe_allow_html=True)
+    with exp4:
+        is_insulated = "Yalıtımlı Çift Cidarlı Tank" if insulation_factor_F <= 0.3 else "Yalıtımsız / Hasarlı Tank"
+        fire_is_sub = "Subcritical" if fire_subcrit['is_subcritical'] else "Critical"
+        _fire_flow = (f"F2={fire_subcrit['F2']:.4f}" if fire_subcrit['is_subcritical']
+                      else f"C_crit={fire_subcrit['C_crit']:.5f}, F2=1.0")
+        _gov_margin_txt = f"%{governing_margin_pct:.2f}" if governing_margin_pct is not None else "N/A"
+        _gov_op_mark = "**Belirleyici (Governing)**" if not governing_is_fire else "Operasyonel"
+        _gov_fire_mark = "**Belirleyici (Governing)**" if governing_is_fire else "Yangın"
+        st.markdown(f"""
+        ### Governing Kararının Gerekçesi (A_o bazlı)
+        | Senaryo | W (kg/h) | Q_a (m³/h) | Q_a Basıncı P1 (kPa_a) | Gerekli A_o (mm²/valf) |
+        | :--- | ---: | ---: | ---: | ---: |
+        | {_gov_fire_mark} — Yangın | {fire_res['w_fire_kg_h']:,.1f} | {fire_q_a_total:,.1f} | {P1_fire_kPa_a:.3f} (%{fire_overpressure_pct:.0f} OP) | {fire_subcrit['A_o_mm2']:,.1f} |
+        | {_gov_op_mark} — Operasyonel | {loads['w_total_kg_h']:,.1f} | {q_a_total:,.1f} | {P1_kPa_a:.3f} (%{Overpressure_pct:.0f} OP) | {subcrit['A_o_mm2']:,.1f} |
+        | **Fark (marj)** | | | | **{_gov_margin_txt}** |
 
-with st.expander("📝 Rapor Künyesi ve Dil Seçimi", expanded=False):
+        **Not:** Q_a değerleri her senaryonun **kendi relieving basıncında** hesaplanır (yangın %{fire_overpressure_pct:.0f}, operasyonel %{Overpressure_pct:.0f} overpressure). Bu nedenle Q_a'lar senaryolar arası doğrudan karşılaştırılamaz; governing kararı **gerekli A_o** (ortak referans Kd = 0.85) baz alınarak verilir. Aynı 1 mm² orifis, yangın basıncında daha fazla hava geçirir; bu yüzden daha küçük A_o daha büyük Q_a üretebilir.
+        """)
+        if governing_borderline and governing_margin_pct is not None:
+            st.warning(
+                f"**Governing Sınırda:** İki senaryonun gerekli alanları arasındaki fark yalnızca **{_gov_margin_txt}** (eşik %5). "
+                f"Seçilen vana, A_o bazlı seçim gereği **her iki senaryoyu da** karşılar; ancak girdilerdeki küçük değişiklikler "
+                f"governing senaryoyu değiştirebilir — her iki senaryoyu da raporlayın."
+            )
+
+        st.markdown(f"""
+        ### Yangın Senaryosu (Fire Case) Tahliye Debisi ve Analizi
+        `Q_fire = C × F × (A_wetted ^ 0.82) (kW)`
+        `C = {fire_res['fire_coefficient_c_si']:.1f}` (API 521 SI korelasyon katsayısı, birim kW/m^1.64 — ısı akısı **değildir**)
+        `W_fire = (Q_fire × 3600) / L (kg/h)`
+
+        | Parametre / Senaryo | Değer | Birim / Açıklama |
+        | :--- | :---: | :--- |
+        | Islatılmış Tank Yüzey Alanı (A_wetted) | **{wetted_area_m2:,.0f}** | m² |
+        | Yalıtım / Çevre Faktörü (F) | **{insulation_factor_F:.2f}** | {is_insulated} (kaynağı proje/API 521 kılavuzu ile doğrulanmalı) |
+        | LNG Buharlaşma Gizli Isısı (L) | **{latent_heat_kJ_kg:,.0f}** | kJ/kg (relieving koşulunda doğrulanmalı) |
+        | Yangın Tahliye Sıcaklığı (T_fire) | **{T_fire_input:.1f} {T_fire_unit}** | Yangın senaryosu gaz sıcaklığı |
+        | Yangın Relieving Basıncı (P1_fire) | **{P1_fire_kPa_a:.2f}** | kPa_a (%{fire_overpressure_pct:.0f} overpressure) |
+        | Yangın Gaz Z Faktörü ({eos_code}) | **{fire_Z:.4f}** | - |
+        | Yangın Dinamik k = Cp/Cv | **{fire_k:.3f}** | - |
+        | Akış Rejimi | **{fire_is_sub}** | {_fire_flow} |
+        | Yangın Vana Kd Politikası | **Katalog Kd** | Her vana kendi sertifikalı/katalog Kd değeriyle; gerekli alan referans Kd=0.85 |
+        | **Yangın Durumu Isı Girişi (Q_fire)** | **{fire_res['q_fire_kW']:,.1f}** | **kW** |
+        | **Yangın Senaryosu Tahliye Debisi (W_fire)** | **{fire_res['w_fire_kg_h']:,.1f}** | **kg/h** ({fire_q_a_total:,.1f} m³/h Hava) |
+        | **Yangın Senaryosu Gerekli A_o (referans Kd=0.85)** | **{fire_subcrit['A_o_mm2']:,.1f}** | **mm²** ({fire_is_sub}) |
+        | **Operasyonel Tahliye Debisi (W_operasyonel)** | **{loads['w_total_kg_h']:,.1f}** | **kg/h** ({q_a_total:,.1f} m³/h Hava) |
+        | **Operasyonel Gerekli A_o (referans Kd=0.85)** | **{subcrit['A_o_mm2']:,.1f}** | **mm²** |
+        | **BELİRLEYİCİ (GOVERNING) SENARYO** | **{governing_scenario}** | **A_o = {governing_A_o_mm2:,.1f} mm²** (aynı Kd bazı) |
+        """)
+
+with tab_charts:
+    st.header("Termodinamik ve Hidrolik Grafiksel Analiz")
+    chart_col1, chart_col2 = st.columns(2)
+
+    with chart_col1:
+        st.subheader("Atmosferik Basınç — Gerekli Orifis Alanı")
+        if governing_is_fire:
+            st.caption("Not: Bu duyarlılık eğrisi operasyonel senaryo bazlıdır; mevcut girdilerde belirleyici senaryo Yangın Senaryosu'dur.")
+        p_range_list, area_list = _compute_patm_area_curve(
+            P_atm_min, P_atm_max, P_set, Overpressure_pct,
+            loads['w_total_kg_h'] / N_working, t_mix_K, M_sizing, Z_sizing, k_sizing
+        )
+        fig1 = go.Figure()
+        fig1.add_trace(go.Scatter(x=p_range_list, y=area_list, mode='lines+markers', name='Gerekli Orifis Alanı (mm²)', line=dict(color='#e11d48', width=3)))
+        fig1.add_vline(x=P_atm_min, line_dash="dash", line_color="#0284c7", annotation_text=f"Min Patm ({P_atm_min:.2f} mbar_a)", annotation_position="top right")
+        fig1.add_vline(x=P_atm_max, line_dash="dot", line_color="#475569", annotation_text=f"Max Patm ({P_atm_max:.2f} mbar_a)", annotation_position="bottom left")
+        fig1.update_layout(
+            xaxis_title="Atmosferik Basınç (mbar_a)",
+            yaxis_title="Gerekli Orifis Alanı (mm²)",
+            hovermode="x unified",
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            margin=dict(l=20, r=20, t=40, b=20),
+        )
+        st.plotly_chart(fig1, theme="streamlit", width="stretch")
+
+    with chart_col2:
+        st.subheader("Dolum Debisi — Vana Kapasite Karşılama Oranı")
+        if governing_is_fire:
+            st.caption("Not: Bu dolum eğrisi operasyonel tahliye basıncı (P1) bazlıdır; mevcut girdilerde belirleyici senaryo Yangın Senaryosu'dur.")
+        _gov_sorted = sorted(governing_matrix, key=lambda m: abs(m['coverage_pct'] - 120.0))
+        _chart_valves_tuple = tuple(
+            (v['size_name'], float(v['orifice_area_mm2']), float(v.get('discharge_coeff_kd', 0.85)))
+            for v in _gov_sorted[:3]
+        )
+        _chart_p1 = P1_kPa_a
+        _chart_flash_mass_pct = (effective_flash_pct * (M_vapor_flash / M_feed)
+                                 if loads.get('flash_basis') == 'molar' else effective_flash_pct)
+
+        q_range_list, _chart_series = _compute_fill_coverage_curves(
+            Q_fill, _chart_valves_tuple, _chart_p1, P2_kPa_a,
+            rho_feed, rho_v_disp, _chart_flash_mass_pct, w_bog_kg_h,
+            t_mix_K, Z_sizing, M_sizing, k_sizing, N_working,
+            flash_manual_mode=flash_manual_mode, w_flash_manual_kg_h=w_flash_manual_kg_h,
+        )
+        fig2 = go.Figure()
+        for _lbl, _covs in _chart_series:
+            fig2.add_trace(go.Scatter(x=q_range_list, y=_covs, mode='lines', name=_lbl, line=dict(width=2.5)))
+        fig2.add_hline(y=100.0, line_dash="dash", line_color="#dc2626", annotation_text="%100 Kapasite Sınırı")
+        fig2.add_vline(x=Q_fill, line_dash="dot", line_color="#0284c7", annotation_text=f"Mevcut Dolum ({Q_fill:,.0f} m³/h)")
+        fig2.update_layout(
+            xaxis_title="LNG Dolum Debisi (m³/h)",
+            yaxis_title="Kapasite Karşılama Oranı (%)",
+            hovermode="x unified",
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            margin=dict(l=20, r=20, t=40, b=20),
+        )
+        st.plotly_chart(fig2, theme="streamlit", width="stretch")
+
+with tab_report:
+    st.header("Rapor Künyesi ve Dışa Aktarma")
+    st.caption("Proje künyesini doldurup yazdırılabilir mühendislik hesap raporunu (HTML) indirebilirsiniz.")
+
     col_p1, col_p2 = st.columns(2)
     with col_p1:
         st.text_input("Proje / Tesis Adı", key='in_project_name')
@@ -1862,31 +2403,31 @@ with st.expander("📝 Rapor Künyesi ve Dil Seçimi", expanded=False):
     with col_p2:
         st.text_input("Hazırlayan", key='in_project_prepared_by')
         st.text_input("Kontrol Eden", key='in_project_checked_by')
-    st.radio("Rapor Dili", ["Türkçe (TR)", "English (EN)"], horizontal=True, key='in_report_language')
+    st.radio("Rapor Dili", REPORT_LANG_OPTIONS, horizontal=True, key='in_report_language')
 
-report_inputs['project_name'] = st.session_state.get('in_project_name', '')
-report_inputs['project_revision'] = st.session_state.get('in_project_revision', '')
-report_inputs['project_prepared_by'] = st.session_state.get('in_project_prepared_by', '')
-report_inputs['project_checked_by'] = st.session_state.get('in_project_checked_by', '')
-report_inputs['max_fill_m3_h'] = _max_fill_q
-report_inputs['best_compliance_pct'] = _best_cov
-report_inputs['best_utilization_pct'] = _best_util
-report_sizing['operational_best_valve'] = _op_best.get('size_name') if _op_best else None
-_report_language = 'en' if st.session_state.get('in_report_language', 'Türkçe (TR)').startswith('English') else 'tr'
+    report_inputs['project_name'] = st.session_state.get('in_project_name', '')
+    report_inputs['project_revision'] = st.session_state.get('in_project_revision', '')
+    report_inputs['project_prepared_by'] = st.session_state.get('in_project_prepared_by', '')
+    report_inputs['project_checked_by'] = st.session_state.get('in_project_checked_by', '')
+    report_inputs['max_fill_m3_h'] = _max_fill_q
+    report_inputs['best_compliance_pct'] = _best_cov
+    report_inputs['best_utilization_pct'] = _best_util
+    report_sizing['operational_best_valve'] = _op_best.get('size_name') if _op_best else None
+    _report_language = 'en' if st.session_state.get('in_report_language', REPORT_LANG_OPTIONS[0]).startswith('English') else 'tr'
 
-html_report_content = generate_html_report(
-    inputs=report_inputs,
-    thermo_results=report_thermo,
-    sizing_results=report_sizing,
-    matrix_results=governing_matrix,
-    matched_valves=matched_valves,
-    language=_report_language,
-    app_version=CURRENT_VERSION
-)
+    html_report_content = _generate_cached_html_report(
+        json.dumps(report_inputs, sort_keys=True),
+        json.dumps(report_thermo, sort_keys=True),
+        json.dumps(report_sizing, sort_keys=True),
+        json.dumps(governing_matrix, sort_keys=True),
+        json.dumps(matched_valves, sort_keys=True),
+        _report_language,
+        CURRENT_VERSION,
+    )
 
-st.download_button(
-    label="📄 Mühendislik Hesap Raporunu İndir (HTML / Yazdırılabilir)",
-    data=html_report_content,
-    file_name="LNG_PORV_Boyutlandirma_Raporu.html",
-    mime="text/html"
-)
+    st.download_button(
+        label="Mühendislik Hesap Raporunu İndir (HTML / Yazdırılabilir)",
+        data=html_report_content,
+        file_name="LNG_PORV_Boyutlandirma_Raporu.html",
+        mime="text/html",
+    )

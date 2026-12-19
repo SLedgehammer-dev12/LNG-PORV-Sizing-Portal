@@ -12,7 +12,7 @@ env/
 ENV/
 
 # Streamlit
-.streamlit/
+.streamlit/*
 !.streamlit/config.toml
 
 # PyInstaller / Build outputs
