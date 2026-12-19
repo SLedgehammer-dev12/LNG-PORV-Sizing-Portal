@@ -527,7 +527,7 @@ def test_version_checker():
     """ Verify version checker metadata and update checker functions. """
     from version_checker import check_for_updates, get_version_info, parse_version_tuple
     info = get_version_info()
-    assert info['current_version'] == '2.0.1'
+    assert info['current_version'] == '2.1.0'
     assert 'build_date' in info
     assert len(info['changelog']) > 0
 

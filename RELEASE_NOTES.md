@@ -1,3 +1,25 @@
+# 🚀 LNG PORV Emniyet Vanası Boyutlandırma Portalı v2.1.0 (Windows EXE + macOS)
+
+Bu sürüm, kapsamlı **arayüz / kullanıcı deneyimi yenilemesi**, **Light + Dark tam tema uyumu**, **HTML rapor yerelleştirme & tutarlılık düzeltmeleri** ve `v2.0.1` sonrası **termodinamik / hidrolik doğruluk** iyileştirmelerini içerir.
+
+---
+
+## 🌟 v2.1.0 — Arayüz Yenilemesi, Light/Dark Tema, i18n ve Doğrulama Paketi
+
+### 1. Arayüz, Tema ve Birim Kontrolü
+- **4 Sekmeli Ana Çalışma Alanı:** Vana Seçimi ve Matris, Mühendislik Formülleri ve Termodinamik, Grafiksel Analiz, Rapor ve Dışa Aktarma.
+- **Karar Şeridi (Executive Decision Strip):** Üst bölümde belirleyici senaryo, gerekli orifis alanı (`A_o, Kd=0.85`), önerilen en küçük uygun vana ve maksimum izin verilen dolum debisi eşit yükseklikli kartlarla sunulur.
+- **Light + Dark Tema Uyumu (`.streamlit/config.toml` + `currentColor`/`inherit`):** Sistem teması, Light ve Dark modlarında yüksek kontrastlı kart, sekme, rozet ve tablo görünümü.
+- **Global SI / Imperial Ön Ayarları:** Tek tıkla SI ↔ Imperial geçişi; 13 alan bazlı birim seçici varsayılan olarak gizli olup `"Gelişmiş birim seçicileri göster"` anahtarıyla (birim anahtarları korunarak) açılır.
+- **Güvenlik ve Önbellek:** 2 adımlı sıfırlama onayı, `st.rerun()` sonrası korunan JSON yükleme uyarıları, `@st.cache_data` ile hızlandırılmış kaynama noktası ve maks. dolum çözücüsü.
+
+### 2. Raporlama, Hesap Tutarlılığı ve Güvenlik
+- **TR / EN HTML Rapor Düzeltmeleri:** Bölüm 1 `P1` değeri, `Referans Kd = 0.85` vurgusu, tam İngilizce durum/kapsam/vana havuzu yerelleştirmesi, baskı sayfalama CSS'i ve operasyonel baz vana referansı.
+- **Manuel Flaş ve Yangın Senaryosu Tutarlılığı:** `_solve_max_fill_m3_h` ve dolum debisi duyarlılık eğrisi artık manuel flaş debisini ve operasyonel `P1` basıncını esas alır; grafik `Min Patm`/`Max Patm` etiket çakışması giderildi.
+- **Termodinamik & Konfigürasyon Sertleştirmesi:** CoolProp `Cp0` ideal entalpi entegrasyonu, genişletilmiş `kij` ikili etkileşim matrisi, API 520 ideal-gaz `k` zorunluluğu, allowlist tabanlı konfigürasyon doğrulaması ve HTML escape koruması (**110 birim testi + 60/60 senaryo kampanyası**).
+
+---
+
 # 🚀 LNG PORV Emniyet Vanası Boyutlandırma Portalı v2.0.1 (Windows EXE + macOS)
 
 Hesap motoru v2.0.0 ile aynıdır. Bu sürüm, "yangın Q_a'sı daha yüksekken neden

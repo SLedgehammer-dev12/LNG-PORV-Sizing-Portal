@@ -11,13 +11,18 @@ from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
-CURRENT_VERSION = "2.0.1"
-BUILD_DATE = "2026-09-28"
+CURRENT_VERSION = "2.1.0"
+BUILD_DATE = "2026-12-20"
 RELEASE_CHANNEL = "Stable / Production (PORV ön boyutlandırma aracı)"
 GITHUB_REPO = "SLedgehammer-dev12/LNG-PORV-Sizing-Portal"
 GITHUB_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
 CHANGELOG_HIGHLIGHTS = [
+    "v2.1.0: Kapsamlı arayüz yenilemesi — 4 sekmeli çalışma alanı, eşit yükseklikli 4'lü Karar Şeridi ve sistem temasına uyumlu (Light + Dark) erişilebilir tasarım.",
+    "v2.1.0: Global SI / Imperial birim ön ayarları eklendi; 13 alan bazlı birim seçici 'Gelişmiş birim seçicileri göster' anahtarı ardına taşındı (widget durumu korunuyor).",
+    "v2.1.0: HTML rapor i18n ve doğruluk düzeltmeleri — P1 gösterimi, Referans Kd = 0.85, tam EN/TR çevirisi, baskı CSS'i ve XSS escape güçlendirmeleri.",
+    "v2.1.0: Manuel flaş debisi ve yangın belirleyici senaryo tutarlılığı — maks. dolum çözücüsü ve dolum eğrisi operasyonel P1 ile hesaplanıyor.",
+    "v2.1.0: CoolProp Cp0 ideal entalpi entegrasyonu, genişletilmiş kij matrisi, API 520 ideal-gaz k koruması ve JSON konfigürasyon allowlist doğrulaması eklendi.",
     "v2.0.1: Governing kararı gerekçesi arayüzde ve raporda gösteriliyor: her senaryo için W, Q_a, Q_a'nın hesaplandığı P1 ve gerekli A_o; karar A_o bazlı.",
     "v2.0.1: Q_a değerlerinin farklı relieving basınçlarında hesaplandığı ve senaryolar arası karşılaştırılamayacağı açıkça belirtiliyor.",
     "v2.0.1: İki senaryo arasındaki fark %5'in altındaysa 'governing sınırda' uyarısı veriliyor (ör. %0,46 fark).",
